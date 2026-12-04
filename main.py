@@ -325,7 +325,7 @@ async def finalizar_rinha(rinha):
     canal_id = rinha["canal_id"]
     canal = bot.get_channel(canal_id)
     banner = rinha.get("banner_msg")
-    # Apaga o banner antigo e manda um novo com o resultado - sem duplicar
+    # Apaga o banner antigo e manda um novo com o resultado sem duplicar
     if banner:
         try: await banner.delete()
         except Exception: pass
