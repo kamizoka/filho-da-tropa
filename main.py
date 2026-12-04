@@ -1,910 +1,407 @@
 import discord
 from discord.ext import commands
-import os
-import random
-import asyncio
-import threading
-import json
-import base64
-import time
-import urllib.request
-import urllib.error
+import os, random, asyncio, threading, json, base64, time, urllib.request, urllib.error
 from flask import Flask
 from dotenv import load_dotenv
-
 load_dotenv()
 TOKEN = os.getenv("TOKEN")
-
-# ===== KEEP-ALIVE =====
 app = Flask(__name__)
 @app.route("/")
 def home():
-    return "FILHO DA TROPA BOT ON - TROPA REINA"
+    return "GAMESTUNG BOT ON"
 def rodar_site():
     port = int(os.environ.get("PORT", 10000))
     app.run(host="0.0.0.0", port=port)
 def keep_alive():
     threading.Thread(target=rodar_site, daemon=True).start()
-
 intents = discord.Intents.default()
 intents.members = True
 intents.message_content = True
 intents.guilds = True
 bot = commands.Bot(command_prefix="!", intents=intents)
-
-x1_ativo = False
-x1_jogo = {}
-x1_lock = asyncio.Lock()
-
-# ===== CANAL LIMITADO (SO ADM) =====
-ARQUIVO_CONFIG = "config.json"
-def carregar_config():
-    return carregar_json(ARQUIVO_CONFIG)
-def salvar_config(c):
-    salvar_json(ARQUIVO_CONFIG, c)
-def canal_limitado(guild_id):
-    cfg = carregar_config()
-    return cfg.get(str(guild_id), {}).get("canal_limitado")
-def definir_canal_limitado(guild_id, canal_id):
-    cfg = carregar_config()
-    cfg[str(guild_id)] = {"canal_limitado": canal_id}
-    salvar_config(cfg)
-
-# ============================================================
-# ===== PERSONAGENS =====
-# ============================================================
-PERSONAGENS = {
-    "anne": {
-        "id": "anne",
-        "nome": "Anne bastard Family",
-        "ataque": 7,
-        "defesa": 9,
-        "cura": 4,
-        "codigo": "ANNE-BASTARD",
-        "especial": "Apos usar CURAR 2 rounds seguidos, a cura aumenta +10% pelos proximos 2 rounds.",
-        "imagem": "https://raw.githubusercontent.com/Kamizoka/filho-da-tropa/main/anne.png",
-    },
-    "minghar": {
-        "id": "minghar",
-        "nome": "Escudeiro Ming Har",
-        "ataque": 3,
-        "defesa": 10,
-        "cura": 7,
-        "codigo": "MING-HAR",
-        "especial": "Recebe 15% a menos de dano nos primeiros 2 ataques do oponente.",
-        "imagem": "https://raw.githubusercontent.com/Kamizoka/filho-da-tropa/main/minghar.png",
-    },
-}
-
-CODIGO_PARA_PERSONAGEM = {v["codigo"].upper(): k for k, v in PERSONAGENS.items()}
-
-PERSONAGEM_PADRAO = {
-    "id": "padrao",
-    "nome": "Personagem Padrao",
-    "ataque": 6,
-    "defesa": 6,
-    "cura": 6,
-    "codigo": "",
-    "especial": "Sem especial. Personagem basico pra quem ainda nao resgatou nenhum.",
-    "imagem": "",
-}
-
-MAX_INVENTARIO = 3
-ARQUIVO_PLACAR = "placar.json"
-ARQUIVO_PERSONAGENS = "inventario.json"
-ARQUIVO_PENDENTE = {}
-
-# ============================================================
-# ===== SALVAMENTO GITHUB + LOCAL =====
-# ============================================================
+# ---------- PERSISTENCIA NO GITHUB (pra nao perder creditos nas atualizacoes) ----------
 GITHUB_TOKEN = os.getenv("GITHUB_TOKEN", "")
 GITHUB_REPO = os.getenv("GITHUB_REPO", "Kamizoka/filho-da-tropa")
 GITHUB_BRANCH = os.getenv("GITHUB_BRANCH", "main")
-
-_CACHE_GITHUB = {}
+_CACHE = {}
 _CACHE_TEMPO = {}
-
-def _github_headers():
-    headers = {
-        "Accept": "application/vnd.github+json",
-        "User-Agent": "FilhoDaTropa-Bot",
-    }
-    if GITHUB_TOKEN:
-        headers["Authorization"] = f"Bearer {GITHUB_TOKEN}"
-    return headers
-
-def _github_ler_arquivo(arquivo):
-    if not GITHUB_TOKEN or not GITHUB_REPO:
-        return None
+def _gh_headers():
+    h = {"Accept": "application/vnd.github+json", "User-Agent": "GAMESTUNG-Bot"}
+    if GITHUB_TOKEN: h["Authorization"] = f"Bearer {GITHUB_TOKEN}"
+    return h
+def _gh_ler(arquivo):
+    if not GITHUB_TOKEN or not GITHUB_REPO: return None
     url = f"https://api.github.com/repos/{GITHUB_REPO}/contents/{arquivo}?ref={GITHUB_BRANCH}"
-    req = urllib.request.Request(url, headers=_github_headers(), method="GET")
+    req = urllib.request.Request(url, headers=_gh_headers(), method="GET")
     try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-            conteudo = data.get("content", "")
-            if not conteudo:
-                return {}
-            texto = base64.b64decode(conteudo).decode("utf-8")
-            return json.loads(texto) if texto.strip() else {}
-    except urllib.error.HTTPError as e:
-        if e.code == 404:
-            return None
-        print(f"[GitHub] Erro ao ler {arquivo}: HTTP {e.code}")
-        return None
-    except Exception as e:
-        print(f"[GitHub] Erro ao ler {arquivo}: {e}")
-        return None
-
-def _github_sha_arquivo(arquivo):
-    if not GITHUB_TOKEN or not GITHUB_REPO:
-        return None
+        with urllib.request.urlopen(req, timeout=10) as r:
+            d = json.loads(r.read().decode("utf-8"))
+            c = d.get("content","")
+            if not c: return {}
+            t = base64.b64decode(c).decode("utf-8")
+            return json.loads(t) if t.strip() else {}
+    except Exception: return None
+def _gh_sha(arquivo):
+    if not GITHUB_TOKEN or not GITHUB_REPO: return None
     url = f"https://api.github.com/repos/{GITHUB_REPO}/contents/{arquivo}?ref={GITHUB_BRANCH}"
-    req = urllib.request.Request(url, headers=_github_headers(), method="GET")
+    req = urllib.request.Request(url, headers=_gh_headers(), method="GET")
     try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-            return data.get("sha")
-    except Exception:
-        return None
-
-def _github_salvar_arquivo(arquivo, dados):
-    if not GITHUB_TOKEN or not GITHUB_REPO:
-        print(f"[GitHub] Sem GITHUB_TOKEN, salvando so local: {arquivo}")
-        return False
-    texto = json.dumps(dados, ensure_ascii=False, indent=2)
-    conteudo_b64 = base64.b64encode(texto.encode("utf-8")).decode("utf-8")
-    sha = _github_sha_arquivo(arquivo)
-    payload = {
-        "message": f"Atualiza {arquivo} pelo bot - nao apagar",
-        "content": conteudo_b64,
-        "branch": GITHUB_BRANCH,
-    }
-    if sha:
-        payload["sha"] = sha
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return json.loads(r.read().decode("utf-8")).get("sha")
+    except Exception: return None
+def _gh_salvar(arquivo, dados):
+    if not GITHUB_TOKEN or not GITHUB_REPO: return False
+    txt = json.dumps(dados, ensure_ascii=False, indent=2)
+    b64 = base64.b64encode(txt.encode("utf-8")).decode("utf-8")
+    sha = _gh_sha(arquivo)
+    payload = {"message": f"Atualiza {arquivo} - GAMESTUNG - nao apagar", "content": b64, "branch": GITHUB_BRANCH}
+    if sha: payload["sha"] = sha
     url = f"https://api.github.com/repos/{GITHUB_REPO}/contents/{arquivo}"
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={**_github_headers(), "Content-Type": "application/json"},
-        method="PUT",
-    )
+    req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers={**_gh_headers(), "Content-Type": "application/json"}, method="PUT")
     try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            print(f"[GitHub] Salvo {arquivo} no GitHub! Status {resp.status}")
-            return True
+        with urllib.request.urlopen(req, timeout=15) as r:
+            print(f"[GitHub] Salvo {arquivo} {r.status}"); return True
     except Exception as e:
-        print(f"[GitHub] Erro ao salvar {arquivo}: {e}")
-        return False
-
-def _github_salvar_em_thread(arquivo, dados):
+        print(f"[GitHub] Erro {arquivo}: {e}"); return False
+def _gh_salvar_thread(arquivo, dados):
     copia = json.loads(json.dumps(dados, ensure_ascii=False))
-    threading.Thread(
-        target=_github_salvar_arquivo,
-        args=(arquivo, copia),
-        daemon=True,
-    ).start()
-
+    threading.Thread(target=_gh_salvar, args=(arquivo, copia), daemon=True).start()
+def _gh_carregar_thread(arquivo):
+    def _c():
+        d = _gh_ler(arquivo)
+        if d is not None:
+            _CACHE[arquivo] = d
+            try:
+                with open(arquivo, "w", encoding="utf-8") as f: json.dump(d, f, ensure_ascii=False, indent=2)
+            except Exception: pass
+    threading.Thread(target=_c, daemon=True).start()
 def carregar_json(arquivo):
-    if arquivo in _CACHE_GITHUB:
-        return json.loads(json.dumps(_CACHE_GITHUB[arquivo], ensure_ascii=False))
-    do_github = _github_ler_arquivo(arquivo)
-    if do_github is not None:
-        _CACHE_GITHUB[arquivo] = do_github
-        try:
-            with open(arquivo, "w", encoding="utf-8") as f:
-                json.dump(do_github, f, ensure_ascii=False, indent=2)
-        except Exception:
-            pass
-        return json.loads(json.dumps(do_github, ensure_ascii=False))
+    if arquivo in _CACHE: return json.loads(json.dumps(_CACHE[arquivo], ensure_ascii=False))
     try:
         with open(arquivo, "r", encoding="utf-8") as f:
-            dados = json.load(f)
-            _CACHE_GITHUB[arquivo] = dados
-            return dados
-    except Exception:
-        return {}
-
+            d = json.load(f); _CACHE[arquivo] = d; _gh_carregar_thread(arquivo); return d
+    except Exception: pass
+    d = _gh_ler(arquivo)
+    if d is not None:
+        _CACHE[arquivo] = d
+        try:
+            with open(arquivo, "w", encoding="utf-8") as f: json.dump(d, f, ensure_ascii=False, indent=2)
+        except Exception: pass
+        return json.loads(json.dumps(d, ensure_ascii=False))
+    return {}
 def salvar_json(arquivo, dados):
-    _CACHE_GITHUB[arquivo] = json.loads(json.dumps(dados, ensure_ascii=False))
+    _CACHE[arquivo] = json.loads(json.dumps(dados, ensure_ascii=False))
     try:
-        with open(arquivo, "w", encoding="utf-8") as f:
-            json.dump(dados, f, ensure_ascii=False, indent=2)
-    except Exception as e:
-        print(f"Erro ao salvar local {arquivo}: {e}")
-    agora = time.time()
-    ultimo = _CACHE_TEMPO.get(arquivo, 0)
+        with open(arquivo, "w", encoding="utf-8") as f: json.dump(dados, f, ensure_ascii=False, indent=2)
+    except Exception as e: print(f"Erro salvar local {arquivo}: {e}")
+    agora = time.time(); ultimo = _CACHE_TEMPO.get(arquivo, 0)
     if agora - ultimo >= 5:
-        _CACHE_TEMPO[arquivo] = agora
-        _github_salvar_em_thread(arquivo, dados)
+        _CACHE_TEMPO[arquivo] = agora; _gh_salvar_thread(arquivo, dados)
     else:
-        def _salvar_depois():
-            time.sleep(6)
-            _github_salvar_arquivo(arquivo, dados)
-        threading.Thread(target=_salvar_depois, daemon=True).start()
-
-def carregar_placar():
-    return carregar_json(ARQUIVO_PLACAR)
-def salvar_placar(p):
-    salvar_json(ARQUIVO_PLACAR, p)
-def carregar_inventario():
-    return carregar_json(ARQUIVO_PERSONAGENS)
-def salvar_inventario(inv):
-    salvar_json(ARQUIVO_PERSONAGENS, inv)
-
-def dados_usuario(user_id):
-    inv = carregar_inventario()
-    dados = inv.get(str(user_id))
-    if not dados:
-        dados = {"inventario": [], "equipado": None, "codigos_usados": []}
-        inv[str(user_id)] = dados
-        salvar_inventario(inv)
-    dados.setdefault("inventario", [])
-    dados.setdefault("equipado", None)
-    dados.setdefault("codigos_usados", [])
-    return dados
-
-def salvar_dados_usuario(user_id, dados):
-    inv = carregar_inventario()
-    inv[str(user_id)] = dados
-    salvar_inventario(inv)
-
-def personagem_por_id(pid):
-    if not pid or pid == "padrao":
-        return PERSONAGEM_PADRAO
-    return PERSONAGENS.get(pid, PERSONAGEM_PADRAO)
-
-def personagem_equipado_de(user_id):
-    dados = dados_usuario(user_id)
-    if dados["equipado"] and dados["equipado"] in dados["inventario"]:
-        return personagem_por_id(dados["equipado"])
-    return PERSONAGEM_PADRAO
-
-def texto_personagem(p):
-    return (
-        f"**{p['nome']}**\n"
-        f"⚔ Ataque: **{p['ataque']}**  |  🛡 Defesa: **{p['defesa']}**  |  💚 Cura: **{p['cura']}**\n"
-        f"✨ Especial: {p['especial']}"
-    )
-
-def embed_personagem(p, titulo="PERSONAGEM EQUIPADO"):
-    embed = discord.Embed(title=titulo, description=texto_personagem(p), color=0xFF8000)
-    embed.add_field(name="Dano maximo", value=f"Ataque {p['ataque']} x dado 10 = **{p['ataque']*10}** de dano", inline=False)
-    embed.add_field(name="Escudo maximo", value=f"Defesa {p['defesa']} x dado 10 = **{p['defesa']*10}** de escudo", inline=False)
-    embed.add_field(name="Cura maxima", value=f"Cura {p['cura']} x dado 5 = **{p['cura']*5}** de cura", inline=False)
-    if p.get("imagem"):
-        embed.set_image(url=p["imagem"])
-    return embed
-
-# ===== PLACAR =====
-def pegar_stats(placar, user):
-    dados = placar.get(str(user.id), {"nome": user.display_name, "vitorias": 0, "derrotas": 0})
-    dados["nome"] = user.display_name
-    return dados
-
-def registrar_resultado(vencedor, perdedor):
-    placar = carregar_placar()
-    v = pegar_stats(placar, vencedor)
-    d = pegar_stats(placar, perdedor)
-    v["vitorias"] += 1
-    d["derrotas"] += 1
-    placar[str(vencedor.id)] = v
-    placar[str(perdedor.id)] = d
-    salvar_placar(placar)
-    return v, d
-
+        def _dep():
+            time.sleep(6); _gh_salvar(arquivo, dados)
+        threading.Thread(target=_dep, daemon=True).start()
+# ---------- DADOS / CREDITOS ----------
+ARQUIVO_DADOS = "gamestung.json"
+CREDITO_INICIAL = 100
+def carregar_dados(): return carregar_json(ARQUIVO_DADOS)
+def salvar_dados(d): salvar_json(ARQUIVO_DADOS, d)
+def get_user(dados, user):
+    users = dados.setdefault("users", {})
+    u = users.get(str(user.id))
+    if not u:
+        u = {"nome": user.display_name, "creditos": CREDITO_INICIAL, "vitorias": 0, "vitorias_rinha": 0, "jogos": 0}
+        users[str(user.id)] = u; salvar_dados(dados)
+    u["nome"] = user.display_name
+    return u
+def registrar_no_servidor(dados, guild_id, user_id):
+    if guild_id is None: return
+    guilds = dados.setdefault("guilds", {})
+    lista = guilds.setdefault(str(guild_id), [])
+    if str(user_id) not in lista: lista.append(str(user_id)); salvar_dados(dados)
+async def apagar_comando(ctx):
+    try: await ctx.message.delete()
+    except Exception: pass
+def embed_perfil(user, u):
+    emb = discord.Embed(title=f"👤 PERFIL - {user.display_name.upper()}", description=f"{user.mention}", color=0xFFD700)
+    emb.add_field(name="💰 Creditos", value=f"**{u['creditos']}**", inline=True)
+    emb.add_field(name="🏆 Vitorias", value=f"**{u['vitorias']}**", inline=True)
+    emb.add_field(name="🐍 Vitorias na Rinha", value=f"**{u.get('vitorias_rinha',0)}**", inline=True)
+    emb.add_field(name="🎮 Jogos jogados", value=f"**{u.get('jogos',0)}**", inline=False)
+    emb.set_footer(text="GAMESTUNG - Sem derrota, so vitoria conta.")
+    return emb
 @bot.event
 async def on_ready():
-    print(f"Logado como {bot.user}")
+    print(f"Logado como {bot.user} - GAMESTUNG")
+    _gh_carregar_thread(ARQUIVO_DADOS)
 
-@bot.command(name="ajudax1")
-async def ajudax1(ctx):
-    embed = discord.Embed(title="❓ AJUDA DO X1 - FILHO DA TROPA", description="Tudo que tu precisa saber pra jogar:", color=0xFF8000)
-    embed.add_field(name="🎮 Como comecar", value="**!x1** - Chama alguem pro X1\nA primeira pessoa que clicar em **ACEITAR X1** entra.\nDepois os 2 escolhem o personagem pra batalhar.", inline=False)
-    embed.add_field(name="👤 Personagens", value="**!resgatarpersonagem CODIGO** ou **!rp CODIGO** - Resgata um personagem\n**!personagem** ou **!p** - Mostra o personagem equipado\n**!inventario** ou **!i** - Mostra os personagens que tu tem", inline=False)
-    embed.add_field(name="⚔ Como funciona a batalha", value="**Vida: 200**\n**ATACAR:** dado 1-10, dano = **dado x ataque**\n**DEFENDER:** dado 1-10, escudo = **dado x defesa**\n**CURAR:** dado 1-5, cura = **dado x cura**", inline=False)
-    embed.add_field(name="✨ Especial da Anne", value="CURAR 2 rounds seguidos = +10% cura por 2 rounds", inline=False)
-    embed.add_field(name="✨ Especial do Ming Har", value="-15% de dano nos primeiros 2 ataques do oponente", inline=False)
-    embed.add_field(name="🏆 Rank / Perfil", value="**!rank** - Top 10\n**!perfil** - Teu perfil\n**!perfil @pessoa** - Perfil de outro", inline=False)
-    await ctx.send(embed=embed)
-
-@bot.command(name="rank")
-async def rank(ctx):
-    placar = carregar_placar()
-    if not placar:
-        await ctx.send("Ninguem jogou X1 ainda! Manda um `!x1` pra começar!")
-        return
-    ranking = sorted(placar.values(), key=lambda x: (x["vitorias"], -x["derrotas"]), reverse=True)[:10]
-    embed = discord.Embed(title="🏆 **RANK - TOP 10 DO X1**", description="Quem mais vence no X1:", color=0xFFD700)
-    texto = ""
-    medalhas = ["🥇", "🥈", "🥉"]
-    for i, dados in enumerate(ranking):
-        medalha = medalhas[i] if i < 3 else f"{i+1}."
-        texto += f"{medalha} **{dados['nome']}** - Vitorias: **{dados['vitorias']}** | Derrotas: {dados['derrotas']}\n"
-    embed.add_field(name="Ranking", value=texto, inline=False)
-    embed.set_footer(text="Pra ver teu perfil: !perfil")
-    await ctx.send(embed=embed)
-
+# ---------- COMANDOS BASICOS ----------
+@bot.command(name="ajuda")
+async def ajuda(ctx):
+    await apagar_comando(ctx)
+    texto = (
+        "**🎮 GAMESTUNG - COMANDOS**\n\n"
+        "**!perfil** - Teu perfil completo, creditos e vitorias\n"
+        "**!bal** - Quanto de credito tu tem\n"
+        "**!rank** / **!ranklocal** - Rank do servidor, 10 por pagina\n"
+        "**!rankglobal** - Rank de todos os servidores, so top 10\n"
+        "**!rinha <valor>** - Cria uma rinha apostando esse valor. Ex: `!rinha 10`\n"
+        "**!daily** - Pega 10 creditos gratis, a cada 24h\n\n"
+        "Rinha: quem criar da GO ou comeca sozinha em 2 min. Vencedor aleatorio leva tudo.\n"
+        "Com 0 creditos tu nao joga. Ninguem pode dar credito pra ninguem."
+    )
+    # So pra ela: manda no DM e apaga a confirmacao do chat
+    try:
+        await ctx.author.send(texto)
+        msg = await ctx.send(f"{ctx.author.mention} Te mandei os comandos no DM! 👀", delete_after=5)
+    except Exception:
+        msg = await ctx.send(texto, delete_after=20)
 @bot.command(name="perfil")
 async def perfil(ctx, member: discord.Member = None):
+    await apagar_comando(ctx)
     alvo = member or ctx.author
-    placar = carregar_placar()
-    dados = pegar_stats(placar, alvo)
-    p = personagem_equipado_de(alvo.id)
-    inv = dados_usuario(alvo.id)
-    total = dados['vitorias'] + dados['derrotas']
-    aproveitamento = round(dados['vitorias'] / total * 100) if total > 0 else 0
-    embed = discord.Embed(title=f"👤 **PERFIL - {alvo.display_name.upper()}**", description=f"**{alvo.mention}**", color=0xFF8000)
-    embed.add_field(name="🏆 Vitorias", value=f"**{dados['vitorias']}**", inline=True)
-    embed.add_field(name="💀 Derrotas", value=f"**{dados['derrotas']}**", inline=True)
-    embed.add_field(name="📊 Aproveitamento", value=f"**{aproveitamento}%** ({total} jogos)", inline=False)
-    embed.add_field(name="👤 Personagem equipado", value=f"**{p['nome']}** - ⚔ {p['ataque']} | 🛡 {p['defesa']} | 💚 {p['cura']}", inline=False)
-    embed.add_field(name="🎒 Inventario", value=f"**{len(inv['inventario'])}/3** personagens", inline=False)
-    embed.set_footer(text="Pra ver o rank: !rank | Pra trocar personagem: !i")
-    if p.get("imagem"):
-        embed.set_image(url=p["imagem"])
-    await ctx.send(embed=embed)
-
-@bot.command(name="limitar")
-@commands.has_permissions(administrator=True)
-async def limitar(ctx, *, argumento: str = None):
-    texto = (argumento or "").strip()
-    if not texto:
-        atual = canal_limitado(ctx.guild.id) if ctx.guild else None
-        if atual:
-            await ctx.send(f"ℹ O bot ta limitado so no canal <#{atual}>.\nPra trocar: `!limitar #outro-canal`\nPra tirar o limite: `!limitar off`")
-        else:
-            await ctx.send(f"ℹ O bot **nao ta limitado** - ele pode mandar mensagem em qualquer canal.\nPra limitar: `!limitar #canal-do-x1`")
+    dados = carregar_dados(); registrar_no_servidor(dados, ctx.guild.id if ctx.guild else None, alvo.id)
+    u = get_user(dados, alvo); salvar_dados(dados)
+    await ctx.send(embed=embed_perfil(alvo, u))
+@bot.command(name="bal")
+async def bal(ctx):
+    await apagar_comando(ctx)
+    dados = carregar_dados(); registrar_no_servidor(dados, ctx.guild.id if ctx.guild else None, ctx.author.id)
+    u = get_user(dados, ctx.author); salvar_dados(dados)
+    await ctx.send(f"{ctx.author.mention} 💰 Tu tem **{u['creditos']} creditos**.", delete_after=10)
+@bot.command(name="daily")
+async def daily(ctx):
+    await apagar_comando(ctx)
+    dados = carregar_dados(); registrar_no_servidor(dados, ctx.guild.id if ctx.guild else None, ctx.author.id)
+    u = get_user(dados, ctx.author)
+    agora = int(time.time())
+    ultimo = u.get("ultimo_daily", 0)
+    falta = 86400 - (agora - ultimo)
+    if ultimo != 0 and falta > 0:
+        horas = falta // 3600
+        minutos = (falta % 3600) // 60
+        segundos = falta % 60
+        await ctx.send(f"{ctx.author.mention} ⏰ Calma! Tu ja pegou teu daily hoje.\nVolta em **{horas}h {minutos}min {segundos}s** pra pegar de novo!", delete_after=10)
         return
-    if texto.lower() in ("off", "desligar", "tirar", "liberar", "nenhum", "0", "remover", "desativar"):
-        definir_canal_limitado(ctx.guild.id, None)
-        salvar_json(ARQUIVO_CONFIG, carregar_json(ARQUIVO_CONFIG))
-        await ctx.send(f"✅ **Limite removido!** Agora o bot pode mandar mensagem em **qualquer canal**.")
-        return
-    canal = None
-    if texto.startswith("<#") and texto.endswith(">"):
-        try:
-            canal_id = int(texto[2:-1])
-            canal = ctx.guild.get_channel(canal_id) if ctx.guild else None
-        except Exception:
-            canal = None
-    elif texto.isdigit():
-        try:
-            canal = ctx.guild.get_channel(int(texto)) if ctx.guild else None
-        except Exception:
-            canal = None
-    elif texto.startswith("#"):
-        nome = texto[1:].strip().lower()
-        if ctx.guild:
-            for c in ctx.guild.text_channels:
-                if c.name.lower() == nome:
-                    canal = c
-                    break
-    else:
-        if ctx.guild:
-            for c in ctx.guild.text_channels:
-                if c.name.lower() == texto.lower():
-                    canal = c
-                    break
-    if canal is None:
-        await ctx.send(f"{ctx.author.mention} Nao achei esse canal!\nUsa assim: `!limitar #canal-do-x1` ou `!limitar off`")
-        return
-    definir_canal_limitado(ctx.guild.id, canal.id)
-    salvar_json(ARQUIVO_CONFIG, carregar_json(ARQUIVO_CONFIG))
-    await ctx.send(f"🔒 **Bot limitado!** Agora o bot so vai mandar mensagem no canal {canal.mention}.\nPra tirar o limite: `!limitar off`")
-
+    u["creditos"] = u.get("creditos", 0) + 10
+    u["ultimo_daily"] = agora
+    salvar_dados(dados)
+    await ctx.send(f"{ctx.author.mention} 🎁 **+10 creditos!** Daily pegado!\n💰 Tu agora tem **{u['creditos']} creditos**. Volta em 24h pra pegar de novo!")
 @bot.command(name="backup")
 @commands.has_permissions(administrator=True)
 async def backup(ctx):
-    cfg = carregar_json(ARQUIVO_CONFIG)
-    placar = carregar_json(ARQUIVO_PLACAR)
-    inv = carregar_json(ARQUIVO_PERSONAGENS)
-    salvar_json(ARQUIVO_CONFIG, cfg)
-    salvar_json(ARQUIVO_PLACAR, placar)
-    salvar_json(ARQUIVO_PERSONAGENS, inv)
-    if not GITHUB_TOKEN:
-        await ctx.send("⚠ **Backup salvo so local!** Falta botar o `GITHUB_TOKEN` no Render.")
-        return
-    await ctx.send("✅ **Backup feito!** Salvo no GitHub.")
-
+    await apagar_comando(ctx)
+    salvar_dados(carregar_dados())
+    await ctx.send("✅ Backup do GAMESTUNG feito no GitHub!", delete_after=10)
 @bot.command(name="restaurar")
 @commands.has_permissions(administrator=True)
 async def restaurar(ctx):
-    _CACHE_GITHUB.clear()
-    cfg = carregar_json(ARQUIVO_CONFIG)
-    placar = carregar_json(ARQUIVO_PLACAR)
-    inv = carregar_json(ARQUIVO_PERSONAGENS)
-    await ctx.send(f"✅ **Restaurado do GitHub!**\n- Servidores: **{len(cfg)}**\n- Placar: **{len(placar)}**\n- Inventario: **{len(inv)}**")
+    await apagar_comando(ctx)
+    _CACHE.clear()
+    d = carregar_dados()
+    await ctx.send(f"✅ Restaurado! Usuarios salvos: **{len(d.get('users',{}))}**", delete_after=10)
+# ---------- RANK ----------
+class RankView(discord.ui.View):
+    def __init__(self, lista, titulo, pagina=0):
+        super().__init__(timeout=120)
+        self.lista = lista; self.titulo = titulo; self.pagina = pagina
+        self.total_paginas = max(1, (len(lista) + 9) // 10)
+        self.atualizar_botoes()
+    def atualizar_botoes(self):
+        self.clear_items()
+        if self.total_paginas <= 1: return
+        b1 = discord.ui.Button(label="◀ Anterior", style=discord.ButtonStyle.gray, disabled=(self.pagina == 0))
+        b2 = discord.ui.Button(label="Proximo ▶", style=discord.ButtonStyle.blurple, disabled=(self.pagina >= self.total_paginas - 1))
+        async def ant(interaction):
+            await interaction.response.defer()
+            self.pagina = max(0, self.pagina - 1); self.atualizar_botoes()
+            await interaction.message.edit(embed=self.embed_pagina(), view=self)
+        async def prox(interaction):
+            await interaction.response.defer()
+            self.pagina = min(self.total_paginas - 1, self.pagina + 1); self.atualizar_botoes()
+            await interaction.message.edit(embed=self.embed_pagina(), view=self)
+        b1.callback = ant; b2.callback = prox
+        self.add_item(b1); self.add_item(b2)
+    def embed_pagina(self):
+        inicio = self.pagina * 10; fim = inicio + 10
+        emb = discord.Embed(title=self.titulo, description=f"Pagina **{self.pagina+1}/{self.total_paginas}** - Ordenado por creditos, desempate por vitorias", color=0xFFD700)
+        texto = ""
+        medalhas = ["🥇","🥈","🥉"]
+        for i, (uid, u) in enumerate(self.lista[inicio:fim], start=inicio+1):
+            med = medalhas[i-1] if i <= 3 else f"{i}."
+            texto += f"{med} **{u['nome']}** - 💰 **{u['creditos']}** | 🏆 {u['vitorias']} vitorias\n"
+        emb.add_field(name="Ranking", value=texto or "Ninguem ainda!", inline=False)
+        return emb
+def ordenar(lista):
+    # Creditos primeiro, vitorias desempatam
+    return sorted(lista, key=lambda x: (x[1].get("creditos",0), x[1].get("vitorias",0)), reverse=True)
+@bot.command(name="rank", aliases=["ranklocal"])
+async def rank_local(ctx):
+    await apagar_comando(ctx)
+    dados = carregar_dados()
+    if not ctx.guild:
+        await ctx.send("Rank local so funciona dentro de um servidor!", delete_after=5); return
+    registrar_no_servidor(dados, ctx.guild.id, ctx.author.id)
+    ids = dados.get("guilds", {}).get(str(ctx.guild.id), [])
+    users = dados.get("users", {})
+    lista = [(uid, users[uid]) for uid in ids if uid in users]
+    lista = ordenar(lista)
+    if not lista:
+        await ctx.send("Ninguem jogou aqui ainda!", delete_after=5); return
+    view = RankView(lista, f"🏆 RANK LOCAL - {ctx.guild.name.upper()}")
+    await ctx.send(embed=view.embed_pagina(), view=view)
+@bot.command(name="rankglobal")
+async def rank_global(ctx):
+    await apagar_comando(ctx)
+    dados = carregar_dados(); registrar_no_servidor(dados, ctx.guild.id if ctx.guild else None, ctx.author.id)
+    users = dados.get("users", {})
+    lista = ordenar(list(users.items()))[:10]
+    if not lista:
+        await ctx.send("Ninguem jogou ainda!", delete_after=5); return
+    emb = discord.Embed(title="🌍 RANK GLOBAL - TOP 10", description="De todos os servidores onde o GAMESTUNG esta", color=0xFFD700)
+    texto = ""; medalhas = ["🥇","🥈","🥉"]
+    for i, (uid, u) in enumerate(lista, start=1):
+        med = medalhas[i-1] if i <= 3 else f"{i}."
+        texto += f"{med} **{u['nome']}** - 💰 **{u['creditos']}** | 🏆 {u['vitorias']} vitorias\n"
+    emb.add_field(name="Top 10", value=texto, inline=False)
+    await ctx.send(embed=emb)
 
-@limitar.error
-async def limitar_error(ctx, error):
-    if isinstance(error, commands.MissingPermissions):
-        await ctx.send(f"{ctx.author.mention} So **ADM** pode usar esse comando! 🔒")
-
-@bot.check
-async def so_no_canal_limitado(ctx):
-    if ctx.guild is None:
-        return True
-    if ctx.command and ctx.command.name == "limitar":
-        return True
-    limite = canal_limitado(ctx.guild.id)
-    if limite and ctx.channel.id != limite:
-        return False
-    return True
-
+# ---------- RINHA ----------
+ANIMAIS = ["🐍","🦁","🐯","🐺","🦂","🐊","🦅","🐻","🐗","🦍","🐉","🦈","🐆","🦊","🐴","🦏","🐘","🦖","🐙","🐝"]
+rinha_ativa = {}  # canal_id -> rinha
+rinha_lock = asyncio.Lock()
+def animal_disponivel(usados):
+    livres = [a for a in ANIMAIS if a not in usados]
+    return random.choice(livres) if livres else random.choice(ANIMAIS)
+def embed_rinha(rinha, titulo="🐍 RINHA - GAMESTUNG"):
+    aposta = rinha["aposta"]; jogadores = rinha["jogadores"]
+    pote = aposta * len(jogadores)
+    desc = f"**Aposta:** 💰 **{aposta}** por pessoa\n**Pote:** 💰 **{pote}**\n**Criador:** {rinha['criador_mention']}\n\n**Jogadores ({len(jogadores)}):**\n"
+    for j in jogadores:
+        desc += f"{j['animal']} <@{j['id']}> - {j['nome']}\n"
+    desc += f"\n⏰ Comeca sozinha em **2 min** ou quando o criador der **GO**!"
+    emb = discord.Embed(title=titulo, description=desc, color=0xFF4500)
+    emb.set_footer(text="GAMESTUNG - Vencedor aleatorio leva tudo!")
+    return emb
+class RinhaView(discord.ui.View):
+    def __init__(self, canal_id):
+        super().__init__(timeout=None)
+        self.canal_id = canal_id
+    @discord.ui.button(label="✅ ENTRAR NA RINHA", style=discord.ButtonStyle.green)
+    async def entrar(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.defer(ephemeral=True)
+        async with rinha_lock:
+            rinha = rinha_ativa.get(self.canal_id)
+            if not rinha or rinha.get("finalizada"):
+                await interaction.followup.send("Nao tem rinha aberta aqui!", ephemeral=True); return
+            if any(j["id"] == interaction.user.id for j in rinha["jogadores"]):
+                await interaction.followup.send("Tu ja ta na rinha!", ephemeral=True); return
+            dados = carregar_dados(); registrar_no_servidor(dados, interaction.guild.id if interaction.guild else None, interaction.user.id)
+            u = get_user(dados, interaction.user)
+            if u["creditos"] < rinha["aposta"]:
+                await interaction.followup.send(f"Tu tem **{u['creditos']}** creditos, precisa de **{rinha['aposta']}** pra entrar!", ephemeral=True); return
+            u["creditos"] -= rinha["aposta"]; salvar_dados(dados)
+            animal = animal_disponivel([j["animal"] for j in rinha["jogadores"]])
+            rinha["jogadores"].append({"id": interaction.user.id, "nome": interaction.user.display_name, "animal": animal})
+            banner = rinha.get("banner_msg")
+        await interaction.followup.send(f"Tu entrou! {animal} Aposta de **{rinha['aposta']}** descontada. Pote agora: **{rinha['aposta'] * len(rinha['jogadores'])}**", ephemeral=True)
+        if banner:
+            try: await banner.edit(embed=embed_rinha(rinha), view=self)
+            except Exception: pass
+    @discord.ui.button(label="▶️ GO - COMECAR AGORA", style=discord.ButtonStyle.red)
+    async def go(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.defer(ephemeral=True)
+        async with rinha_lock:
+            rinha = rinha_ativa.get(self.canal_id)
+            if not rinha or rinha.get("finalizada"):
+                await interaction.followup.send("Nao tem rinha aberta!", ephemeral=True); return
+            if interaction.user.id != rinha["criador_id"]:
+                await interaction.followup.send("So quem criou a rinha pode dar GO!", ephemeral=True); return
+            if len(rinha["jogadores"]) < 2:
+                await interaction.followup.send("Precisa de pelo menos 2 pra comecar! Chama mais gente.", ephemeral=True); return
+            rinha["finalizada"] = True
+        await finalizar_rinha(rinha)
+async def finalizar_rinha(rinha):
+    canal_id = rinha["canal_id"]
+    canal = bot.get_channel(canal_id)
+    banner = rinha.get("banner_msg")
+    # Apaga o banner antigo e manda um novo com o resultado - sem duplicar
+    if banner:
+        try: await banner.delete()
+        except Exception: pass
+    if len(rinha["jogadores"]) < 2:
+        # Reembolsa se nao teve jogo
+        dados = carregar_dados()
+        for j in rinha["jogadores"]:
+            u = dados.get("users", {}).get(str(j["id"]))
+            if u: u["creditos"] += rinha["aposta"]
+        salvar_dados(dados)
+        if canal: await canal.send("❌ Rinha cancelada, nao tinha jogador suficiente. Creditos devolvidos!")
+        rinha_ativa.pop(canal_id, None); return
+    vencedor = random.choice(rinha["jogadores"])
+    pote = rinha["aposta"] * len(rinha["jogadores"])
+    dados = carregar_dados()
+    # Acha o objeto do usuario vencedor pra atualizar
+    for j in rinha["jogadores"]:
+        registrar_no_servidor(dados, rinha.get("guild_id"), j["id"])
+    # Precisa de um Member/User pra get_user - usa o nome salvo, cria/atualiza direto
+    uid_v = str(vencedor["id"])
+    users = dados.setdefault("users", {})
+    uv = users.get(uid_v)
+    if not uv:
+        uv = {"nome": vencedor["nome"], "creditos": CREDITO_INICIAL, "vitorias": 0, "vitorias_rinha": 0, "jogos": 0}; users[uid_v] = uv
+    uv["creditos"] += pote; uv["vitorias"] += 1; uv["vitorias_rinha"] = uv.get("vitorias_rinha",0) + 1; uv["jogos"] = uv.get("jogos",0) + 1; uv["nome"] = vencedor["nome"]
+    for j in rinha["jogadores"]:
+        if str(j["id"]) != uid_v:
+            uj = users.get(str(j["id"]))
+            if uj: uj["jogos"] = uj.get("jogos",0) + 1
+    salvar_dados(dados)
+    lista = "\n".join([f"{j['animal']} <@{j['id']}>" for j in rinha["jogadores"]])
+    emb = discord.Embed(title="🏆 RINHA FINALIZADA!", description=f"**VENCEDOR:** {vencedor['animal']} <@{vencedor['id']}> **{vencedor['nome']}**\n\n💰 Levou **{pote} creditos** de todo mundo!\n\n**Jogaram:**\n{lista}", color=0xFFD700)
+    emb.add_field(name="Saldo do vencedor agora", value=f"💰 **{uv['creditos']} creditos** | 🏆 {uv['vitorias']} vitorias", inline=False)
+    if canal: await canal.send(embed=emb)
+    rinha_ativa.pop(canal_id, None)
+async def auto_start_rinha(canal_id):
+    await asyncio.sleep(120)
+    async with rinha_lock:
+        rinha = rinha_ativa.get(canal_id)
+        if not rinha or rinha.get("finalizada"): return
+        rinha["finalizada"] = True
+    await finalizar_rinha(rinha)
+@bot.command(name="rinha")
+async def rinha(ctx, valor: str = None):
+    await apagar_comando(ctx)
+    if valor is None:
+        await ctx.send("Usa assim: `!rinha 10` - 10 e o quanto cada um aposta!", delete_after=8); return
+    try: aposta = int(valor)
+    except Exception:
+        await ctx.send("A aposta tem que ser um numero! Ex: `!rinha 10`", delete_after=8); return
+    if aposta <= 0:
+        await ctx.send("A aposta tem que ser maior que 0!", delete_after=8); return
+    async with rinha_lock:
+        if ctx.channel.id in rinha_ativa and not rinha_ativa[ctx.channel.id].get("finalizada"):
+            await ctx.send("Ja tem uma rinha rolando aqui! Entra nela ou espera acabar.", delete_after=8); return
+        dados = carregar_dados(); registrar_no_servidor(dados, ctx.guild.id if ctx.guild else None, ctx.author.id)
+        u = get_user(dados, ctx.author)
+        if u["creditos"] <= 0:
+            await ctx.send(f"{ctx.author.mention} Tu ta com **0 creditos**, nao pode jogar! 😢", delete_after=8); return
+        if u["creditos"] < aposta:
+            await ctx.send(f"{ctx.author.mention} Tu tem **{u['creditos']}**, nao da pra apostar **{aposta}**!", delete_after=8); return
+        u["creditos"] -= aposta; salvar_dados(dados)
+        animal = random.choice(ANIMAIS)
+        rinha = {"canal_id": ctx.channel.id, "guild_id": ctx.guild.id if ctx.guild else None, "criador_id": ctx.author.id, "criador_mention": ctx.author.mention, "aposta": aposta, "jogadores": [{"id": ctx.author.id, "nome": ctx.author.display_name, "animal": animal}], "finalizada": False, "banner_msg": None}
+        rinha_ativa[ctx.channel.id] = rinha
+    view = RinhaView(ctx.channel.id)
+    msg = await ctx.send(embed=embed_rinha(rinha), view=view)
+    rinha["banner_msg"] = msg
+    asyncio.create_task(auto_start_rinha(ctx.channel.id))
 @bot.event
 async def on_command_error(ctx, error):
-    if isinstance(error, commands.CheckFailure):
-        return
+    if isinstance(error, commands.CheckFailure): return
+    if isinstance(error, commands.MissingPermissions):
+        await ctx.send("So ADM pode usar isso!", delete_after=5); return
+    if isinstance(error, commands.BadArgument):
+        await ctx.send("Argumento invalido! Ex: `!rinha 10`", delete_after=5); return
     raise error
-
-# ===== RESGATAR PERSONAGEM =====
-async def tentar_resgatar(ctx, user, codigo):
-    codigo = codigo.strip().upper()
-    pid = CODIGO_PARA_PERSONAGEM.get(codigo)
-    if not pid:
-        await ctx.send(f"{user.mention} Codigo invalido! Ex: `!rp ANNE-BASTARD`")
-        return
-    p = personagem_por_id(pid)
-    dados = dados_usuario(user.id)
-    if codigo in [c.upper() for c in dados["codigos_usados"]]:
-        await ctx.send(f"{user.mention} Tu ja usou esse codigo! Ja tem a **{p['nome']}**.")
-        return
-    if pid in dados["inventario"]:
-        await ctx.send(f"{user.mention} Tu ja tem a **{p['nome']}**! Da um `!i` pra ver.")
-        return
-    if len(dados["inventario"]) >= MAX_INVENTARIO:
-        ARQUIVO_PENDENTE[str(user.id)] = codigo
-        nomes = [personagem_por_id(x)["nome"] for x in dados["inventario"]]
-        embed = discord.Embed(title="⚠ INVENTARIO CHEIO!", description=f"{user.mention} tu ja tem **3 personagens**!\nPra resgatar a **{p['nome']}**, exclui um:\n\n**{', '.join(nomes)}**", color=0xFF0000)
-        await ctx.send(embed=embed, view=ExcluirParaResgatarView(user, p))
-        return
-    dados["inventario"].append(pid)
-    dados["codigos_usados"].append(codigo)
-    if not dados["equipado"]:
-        dados["equipado"] = pid
-    salvar_dados_usuario(user.id, dados)
-    embed = embed_personagem(p, titulo="🎉 PERSONAGEM RESGATADO!")
-    embed.description = f"{user.mention} tu resgatou a **{p['nome']}**!\n\n" + embed.description
-    await ctx.send(embed=embed)
-
-class ExcluirParaResgatarView(discord.ui.View):
-    def __init__(self, user, personagem_novo):
-        super().__init__(timeout=120)
-        self.user = user
-        self.personagem_novo = personagem_novo
-        dados = dados_usuario(user.id)
-        for pid in dados["inventario"]:
-            p = personagem_por_id(pid)
-            btn = discord.ui.Button(label=f"Excluir {p['nome']}", style=discord.ButtonStyle.red)
-            async def callback(interaction, pid=pid, p=p):
-                if interaction.user.id != self.user.id:
-                    await interaction.response.send_message("So o dono pode excluir!", ephemeral=True)
-                    return
-                await interaction.response.defer()
-                dados2 = dados_usuario(self.user.id)
-                if pid in dados2["inventario"]:
-                    dados2["inventario"].remove(pid)
-                if dados2.get("equipado") == pid:
-                    dados2["equipado"] = dados2["inventario"][0] if dados2["inventario"] else None
-                codigo = ARQUIVO_PENDENTE.pop(str(self.user.id), self.personagem_novo["codigo"])
-                dados2["inventario"].append(self.personagem_novo["id"])
-                if codigo.upper() not in [c.upper() for c in dados2["codigos_usados"]]:
-                    dados2["codigos_usados"].append(codigo.upper())
-                if not dados2["equipado"]:
-                    dados2["equipado"] = self.personagem_novo["id"]
-                salvar_dados_usuario(self.user.id, dados2)
-                for child in self.children:
-                    child.disabled = True
-                try:
-                    await interaction.edit_original_response(view=self)
-                except:
-                    pass
-                embed = embed_personagem(self.personagem_novo, titulo="🎉 PERSONAGEM RESGATADO!")
-                embed.description = f"{self.user.mention} excluiu a **{p['nome']}** e resgatou a **{self.personagem_novo['nome']}**!\n\n" + embed.description
-                await interaction.followup.send(embed=embed)
-            btn.callback = callback
-            self.add_item(btn)
-
-@bot.command(name="resgatarpersonagem", aliases=["rp"])
-async def resgatarpersonagem(ctx, *, codigo: str = None):
-    if not codigo:
-        await ctx.send(f"{ctx.author.mention} Usa assim: `!rp CODIGO`")
-        return
-    await tentar_resgatar(ctx, ctx.author, codigo)
-
-@bot.command(name="personagem", aliases=["p"])
-async def personagem_cmd(ctx):
-    p = personagem_equipado_de(ctx.author.id)
-    dados = dados_usuario(ctx.author.id)
-    embed = embed_personagem(p, titulo=f"👤 PERSONAGEM DE {ctx.author.display_name.upper()}")
-    if dados["equipado"]:
-        embed.description += "\n\n✅ **Equipado pra batalhar.**"
-    else:
-        embed.description += "\n\nℹ Ta jogando com o **Padrao**. Resgata com `!rp CODIGO`"
-    embed.set_footer(text="Pra trocar: !i e clica no personagem")
-    await ctx.send(embed=embed)
-
-@bot.command(name="inventario", aliases=["i"])
-async def inventario_cmd(ctx):
-    dados = dados_usuario(ctx.author.id)
-    if not dados["inventario"]:
-        embed = discord.Embed(title=f"🎒 INVENTARIO DE {ctx.author.display_name.upper()}", description="Tu ainda nao tem nenhum personagem!\n\nTa jogando com o **Padrao: 6 / 6 / 6**.\nPede um codigo e usa `!rp CODIGO`", color=0xFF8000)
-        await ctx.send(embed=embed)
-        return
-    embed = discord.Embed(title=f"🎒 INVENTARIO DE {ctx.author.display_name.upper()} ({len(dados['inventario'])}/3)", description="Teus personagens:\n\n", color=0xFF8000)
-    texto = ""
-    for pid in dados["inventario"]:
-        p = personagem_por_id(pid)
-        equipado = " ✅ **EQUIPADO**" if dados["equipado"] == pid else ""
-        texto += f"**{p['nome']}** - ⚔ {p['ataque']} | 🛡 {p['defesa']} | 💚 {p['cura']}{equipado}\n✨ {p['especial']}\n\n"
-    embed.description += texto
-    embed.set_footer(text="Clica no botao pra equipar")
-    await ctx.send(embed=embed, view=EquiparView(ctx.author))
-
-class EquiparView(discord.ui.View):
-    def __init__(self, user):
-        super().__init__(timeout=120)
-        self.user = user
-        dados = dados_usuario(user.id)
-        for pid in dados["inventario"]:
-            p = personagem_por_id(pid)
-            label = f"{p['nome']}" + (" ✅" if dados["equipado"] == pid else "")
-            btn = discord.ui.Button(label=label[:80], style=discord.ButtonStyle.green if dados["equipado"] == pid else discord.ButtonStyle.blurple)
-            async def callback(interaction, pid=pid, p=p):
-                if interaction.user.id != self.user.id:
-                    await interaction.response.send_message("So o dono pode equipar!", ephemeral=True)
-                    return
-                await interaction.response.defer(ephemeral=True)
-                dados2 = dados_usuario(self.user.id)
-                dados2["equipado"] = pid
-                salvar_dados_usuario(self.user.id, dados2)
-                await interaction.followup.send(f"✅ Tu equipou a **{p['nome']}**! Da um `!p` pra ver.", ephemeral=True)
-            btn.callback = callback
-            self.add_item(btn)
-
-# ===== X1 =====
-def barra_vida(vida):
-    cheio = max(0, min(10, int(vida / 20)))
-    return "❤️" * cheio + "🖤" * (10 - cheio) + f" **{vida}/200**"
-
-async def apagar_painel_antigo(jogo):
-    msg = jogo.get("painel_msg") if jogo else None
-    if msg:
-        try:
-            await msg.delete()
-        except:
-            pass
-    if jogo:
-        jogo["painel_msg"] = None
-
-async def enviar_painel_escolha(canal, jogo):
-    await apagar_painel_antigo(jogo)
-    jogo["escolhas"] = {}
-    jogo["dados"] = {}
-    jogo["resolvendo"] = False
-    jogo["painel_rolar_enviado"] = False
-    p0, p1 = jogo["jogadores"]
-    c0 = jogo["personagens"][0]
-    c1 = jogo["personagens"][1]
-    embed = discord.Embed(title=f"⚔ **X1 - ROUND {jogo['round']}** ⚔", description="**ESCOLHAM AO MESMO TEMPO!**\nNinguem ve a escolha do outro ate rolar!", color=0xFF8000)
-    embed.add_field(name=f"🔥 **{p0.display_name}** - {c0['nome']}", value=f"{barra_vida(jogo['vida'][0])}\n⚔ **Ataque {c0['ataque']}** | 🛡 **Defesa {c0['defesa']}** | 💚 **Cura {c0['cura']}**", inline=False)
-    embed.add_field(name=f"🔥 **{p1.display_name}** - {c1['nome']}", value=f"{barra_vida(jogo['vida'][1])}\n⚔ **Ataque {c1['ataque']}** | 🛡 **Defesa {c1['defesa']}** | 💚 **Cura {c1['cura']}**", inline=False)
-    embed.add_field(name="📜 **Como funciona**", value="**ATACAR:** dado 1-10, dano = **dado x ataque**\n**DEFENDER:** dado 1-10, escudo = **dado x defesa**\n**CURAR:** dado 1-5, cura = **dado x cura**", inline=False)
-    embed.set_footer(text="Escolhe escondido e depois rola junto!")
-    view = EscolhaSimultaneaView(jogo, canal)
-    msg = await canal.send(embed=embed, view=view)
-    jogo["painel_msg"] = msg
-    jogo["view_atual"] = view
-
-class AceitarView(discord.ui.View):
-    def __init__(self, desafiante, canal):
-        super().__init__(timeout=60)
-        self.desafiante = desafiante
-        self.canal = canal
-        self.aceito = False
-    @discord.ui.button(label="ACEITAR X1", style=discord.ButtonStyle.green)
-    async def aceitar(self, interaction: discord.Interaction, button: discord.ui.Button):
-        global x1_ativo, x1_jogo
-        # RESPOSTA IMEDIATA PRA NAO DAR TIMEOUT
-        await interaction.response.defer()
-
-        async with x1_lock:
-            if interaction.user.id == self.desafiante.id:
-                await interaction.followup.send("Tu nao pode aceitar teu proprio X1", ephemeral=True)
-                return
-            if self.aceito:
-                return
-            self.aceito = True
-            for child in self.children:
-                child.disabled = True
-            try:
-                await interaction.message.edit(view=self)
-            except:
-                pass
-        
-        jogador2 = interaction.user
-        await interaction.followup.send(f"{jogador2.mention} **ACEITOU!** Agora escolham o personagem!")
-        try:
-            await interaction.message.delete()
-        except:
-            pass
-
-        x1_jogo = {"jogadores": [self.desafiante, jogador2], "vida": [200, 200], "escolhas": {}, "dados": {}, "round": 1, "painel_msg": None, "resolvendo": False, "painel_rolar_enviado": False, "rounds_resolvidos": set(), "personagens": [PERSONAGEM_PADRAO, PERSONAGEM_PADRAO], "equip_choices": {}, "cura_consecutiva": [0, 0], "buff_cura": [0, 0], "ataques_recebidos": [0, 0]}
-        
-        await self.canal.send(f"⚔ **X1 VAI COMECAR!**\n{self.desafiante.mention} VS {jogador2.mention}\nCada um escolhe o personagem no painel dele ai embaixo!")
-        for idx, jogador in enumerate([self.desafiante, jogador2]):
-            dados = dados_usuario(jogador.id)
-            if not dados["inventario"]:
-                x1_jogo["equip_choices"][idx] = "padrao"
-                x1_jogo["personagens"][idx] = PERSONAGEM_PADRAO
-                await self.canal.send(f"{jogador.mention} tu nao tem personagem, vai de **Padrao (6 / 6 / 6)**!")
-            else:
-                embed = discord.Embed(title=f"👤 **{jogador.display_name}, ESCOLHE TEU PERSONAGEM!**", description="Clica no personagem que tu quer usar nesse X1:", color=0xFF8000)
-                texto = ""
-                for pid in dados["inventario"]:
-                    p = personagem_por_id(pid)
-                    texto += f"**{p['nome']}** - ⚔ {p['ataque']} | 🛡 {p['defesa']} | 💚 {p['cura']}\n"
-                texto += "\n**Personagem Padrao** - ⚔ 6 | 🛡 6 | 💚 6"
-                embed.description += "\n\n" + texto
-                view = EquipX1View(x1_jogo, self.canal, idx)
-                await self.canal.send(embed=embed, view=view)
-        
-        if len(x1_jogo["equip_choices"]) == 2:
-            await self.canal.send(f"⚔ **X1 COMECOU!**\n{self.desafiante.mention} VS {jogador2.mention}\nCada um com **200 de vida**.")
-            await enviar_painel_escolha(self.canal, x1_jogo)
-
-    async def on_timeout(self):
-        global x1_ativo
-        if not self.aceito:
-            await self.canal.send("Ninguem aceitou o X1. Cancelado")
-            x1_ativo = False
-
-class EquipX1View(discord.ui.View):
-    def __init__(self, jogo, canal, jogador_idx):
-        super().__init__(timeout=90)
-        self.jogo = jogo
-        self.canal = canal
-        self.jogador_idx = jogador_idx
-        jogador = jogo["jogadores"][jogador_idx]
-        dados = dados_usuario(jogador.id)
-        for pid in dados["inventario"]:
-            p = personagem_por_id(pid)
-            btn = discord.ui.Button(label=p["nome"][:80], style=discord.ButtonStyle.blurple)
-            async def callback(interaction, pid=pid, p=p):
-                await self.equipar(interaction, pid, p)
-            btn.callback = callback
-            self.add_item(btn)
-        btn_padrao = discord.ui.Button(label="Personagem Padrao (6/6/6)", style=discord.ButtonStyle.gray)
-        async def callback_padrao(interaction):
-            await self.equipar(interaction, "padrao", PERSONAGEM_PADRAO)
-        btn_padrao.callback = callback_padrao
-        self.add_item(btn_padrao)
-
-    async def equipar(self, interaction, pid, p):
-        jogador = self.jogo["jogadores"][self.jogador_idx]
-        if interaction.user.id != jogador.id:
-            await interaction.response.send_message("Esse painel nao e teu!", ephemeral=True)
-            return
-        await interaction.response.defer(ephemeral=True)
-        async with x1_lock:
-            if self.jogador_idx in self.jogo["equip_choices"]:
-                await interaction.followup.send("Tu ja escolheu!", ephemeral=True)
-                return
-            self.jogo["equip_choices"][self.jogador_idx] = pid
-            self.jogo["personagens"][self.jogador_idx] = personagem_por_id(pid)
-            ambos = len(self.jogo["equip_choices"]) == 2
-        
-        for child in self.children:
-            child.disabled = True
-        try:
-            await interaction.message.edit(view=self)
-        except:
-            pass
-        await interaction.followup.send(f"✅ {jogador.mention} equipou a **{p['nome']}**!", ephemeral=True)
-
-        if ambos:
-            j0, j1 = self.jogo["jogadores"]
-            c0, c1 = self.jogo["personagens"]
-            await self.canal.send(f"⚔ **X1 COMECOU!**\n{j0.mention} com **{c0['nome']}** VS {j1.mention} com **{c1['nome']}**\nCada um com **200 de vida**.")
-            await enviar_painel_escolha(self.canal, self.jogo)
-
-class EscolhaSimultaneaView(discord.ui.View):
-    def __init__(self, jogo, canal):
-        super().__init__(timeout=120)
-        self.jogo = jogo
-        self.canal = canal
-
-    async def escolher(self, interaction, escolha):
-        await interaction.response.defer(ephemeral=True)
-        
-        ids = [p.id for p in self.jogo["jogadores"]]
-        if interaction.user.id not in ids:
-            await interaction.followup.send("So quem ta no X1 pode clicar!", ephemeral=True)
-            return
-        idx = ids.index(interaction.user.id)
-
-        msg_extra = ""
-        async with x1_lock:
-            if idx in self.jogo["escolhas"]:
-                await interaction.followup.send("Tu ja escolheu! Espera o outro.", ephemeral=True)
-                return
-            self.jogo["escolhas"][idx] = escolha
-            if escolha == "curar":
-                self.jogo["cura_consecutiva"][idx] += 1
-                if self.jogo["cura_consecutiva"][idx] >= 2 and self.jogo["buff_cura"][idx] == 0:
-                    self.jogo["buff_cura"][idx] = 2
-                    self.jogo["cura_consecutiva"][idx] = 0
-                    msg_extra = "\n✨ **ESPECIAL ATIVADO!** +10% cura por 2 rounds!"
-            else:
-                self.jogo["cura_consecutiva"][idx] = 0
-            ambos_escolheram = len(self.jogo["escolhas"]) == 2
-            if ambos_escolheram and self.jogo.get("painel_rolar_enviado"):
-                ambos_escolheram = False
-            if ambos_escolheram:
-                self.jogo["painel_rolar_enviado"] = True
-
-        nomes = {"atacar": "ATACAR", "defender": "DEFENDER", "curar": "CURAR"}
-        await interaction.followup.send(f"Voce escolheu **{nomes[escolha]}**... ninguem viu. Espera o outro.{msg_extra}", ephemeral=True)
-
-        if ambos_escolheram:
-            for child in self.children:
-                child.disabled = True
-            try:
-                await interaction.message.edit(view=self)
-            except:
-                pass
-            await apagar_painel_antigo(self.jogo)
-            embed = discord.Embed(title="🎲 **HORA DE ROLAR O DADO!** 🎲", description="**Os 2 ja escolheram!** Agora rolem o dado.", color=0xFFD700)
-            embed.add_field(name="Jogadores", value=f"{self.jogo['jogadores'][0].mention} e {self.jogo['jogadores'][1].mention} - cliquem em **ROLAR!**", inline=False)
-            msg = await self.canal.send(embed=embed, view=RolarSimultaneoView(self.jogo, self.canal))
-            self.jogo["painel_msg"] = msg
-
-    @discord.ui.button(label="⚔ ATACAR", style=discord.ButtonStyle.red)
-    async def atacar(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self.escolher(interaction, "atacar")
-    @discord.ui.button(label="🛡 DEFENDER", style=discord.ButtonStyle.blurple)
-    async def defender(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self.escolher(interaction, "defender")
-    @discord.ui.button(label="💚 CURAR", style=discord.ButtonStyle.green)
-    async def curar(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self.escolher(interaction, "curar")
-
-class RolarSimultaneoView(discord.ui.View):
-    def __init__(self, jogo, canal):
-        super().__init__(timeout=120)
-        self.jogo = jogo
-        self.canal = canal
-
-    @discord.ui.button(label="🎲 ROLAR", style=discord.ButtonStyle.green)
-    async def rolar(self, interaction: discord.Interaction, button: discord.ui.Button):
-        global x1_ativo
-        await interaction.response.defer(ephemeral=True)
-
-        ids = [p.id for p in self.jogo["jogadores"]]
-        if interaction.user.id not in ids:
-            await interaction.followup.send("So quem ta no X1 pode rolar!", ephemeral=True)
-            return
-        idx = ids.index(interaction.user.id)
-
-        async with x1_lock:
-            if idx in self.jogo["dados"]:
-                await interaction.followup.send("Tu ja rolou! Espera o outro.", ephemeral=True)
-                return
-            if self.jogo.get("resolvendo"):
-                await interaction.followup.send("Calma, ja to resolvendo o round!", ephemeral=True)
-                return
-            escolha = self.jogo["escolhas"].get(idx, "atacar")
-            if escolha == "curar":
-                dado = random.randint(1, 5)
-            else:
-                dado = random.randint(1, 10)
-            self.jogo["dados"][idx] = dado
-            ambos_rolaram = len(self.jogo["dados"]) == 2
-            if ambos_rolaram and self.jogo["round"] in self.jogo.get("rounds_resolvidos", set()):
-                ambos_rolaram = False
-            if ambos_rolaram:
-                self.jogo["resolvendo"] = True
-                self.jogo["rounds_resolvidos"].add(self.jogo["round"])
-
-        await interaction.followup.send(f"Voce rolou **{dado}**! Espera o outro rolar.", ephemeral=True)
-
-        if ambos_rolaram:
-            for child in self.children:
-                child.disabled = True
-            try:
-                await interaction.message.edit(view=self)
-            except:
-                pass
-            await self.resolver_round()
-
-    async def resolver_round(self):
-        global x1_ativo
-        jogo = self.jogo
-        canal = self.canal
-        await apagar_painel_antigo(jogo)
-        p0, p1 = jogo["jogadores"]
-        c0, c1 = jogo["personagens"]
-        e0, e1 = jogo["escolhas"].get(0, "atacar"), jogo["escolhas"].get(1, "atacar")
-        d0, d1 = jogo["dados"].get(0, 1), jogo["dados"].get(1, 1)
-        escudo = [0, 0]
-        cura = [0, 0]
-        dano_bruto = [0, 0]
-        buff_usado = [False, False]
-
-        for i, (esc, dad, char) in enumerate([(e0, d0, c0), (e1, d1, c1)]):
-            if esc == "defender":
-                escudo[i] = dad * char["defesa"]
-            elif esc == "curar":
-                base = dad * char["cura"]
-                if jogo["buff_cura"][i] > 0:
-                    base = round(base * 1.10)
-                    buff_usado[i] = True
-                    jogo["buff_cura"][i] -= 1
-                cura[i] = base
-            elif esc == "atacar":
-                dano_bruto[i] = dad * char["ataque"]
-
-        dano_final = [0, 0]
-        dano_final[0] = max(0, dano_bruto[1] - escudo[0])
-        dano_final[1] = max(0, dano_bruto[0] - escudo[1])
-
-        especial_ming = [False, False]
-        for i, char in enumerate([c0, c1]):
-            atacante = 1 - i
-            esc_atacante = e0 if atacante == 0 else e1
-            if char["id"] == "minghar" and jogo["ataques_recebidos"][i] < 2:
-                if esc_atacante == "atacar" and dano_final[i] > 0:
-                    dano_final[i] = round(dano_final[i] * 0.85)
-                    especial_ming[i] = True
-        if e0 == "atacar":
-            jogo["ataques_recebidos"][1] += 1
-        if e1 == "atacar":
-            jogo["ataques_recebidos"][0] += 1
-
-        escudo_usado = [min(escudo[0], dano_bruto[1]), min(escudo[1], dano_bruto[0])]
-        jogo["vida"][0] = max(0, min(200, jogo["vida"][0] - dano_final[0] + cura[0]))
-        jogo["vida"][1] = max(0, min(200, jogo["vida"][1] - dano_final[1] + cura[1]))
-
-        nomes = {"atacar": "ATACOU ⚔", "defender": "DEFENDEU 🛡", "curar": "CUROU 💚"}
-        embed = discord.Embed(title=f"💥 **RESULTADO DO ROUND {jogo['round']}!** 💥", color=0xFF0000)
-        txt0 = f"**Dado:** {d0}\n**Escudo:** {escudo[0]}\n**Cura:** +{cura[0]}" + (" ✨ **+10% especial!**" if buff_usado[0] else "") + (" 🛡 **-15% Ming Har!**" if especial_ming[0] else "") + f"\n**Dano que deu:** {dano_bruto[0]} (segurado: {escudo_usado[1]})\n**Dano que tomou:** {dano_final[0]}"
-        txt1 = f"**Dado:** {d1}\n**Escudo:** {escudo[1]}\n**Cura:** +{cura[1]}" + (" ✨ **+10% especial!**" if buff_usado[1] else "") + (" 🛡 **-15% Ming Har!**" if especial_ming[1] else "") + f"\n**Dano que deu:** {dano_bruto[1]} (segurado: {escudo_usado[0]})\n**Dano que tomou:** {dano_final[1]}"
-        embed.add_field(name=f"**{p0.display_name}** - {nomes[e0]} ({c0['nome']})", value=txt0, inline=False)
-        embed.add_field(name=f"**{p1.display_name}** - {nomes[e1]} ({c1['nome']})", value=txt1, inline=False)
-        embed.add_field(name="❤ **Vida agora**", value=f"**{p0.display_name}:** {barra_vida(jogo['vida'][0])}\n**{p1.display_name}:** {barra_vida(jogo['vida'][1])}", inline=False)
-        await canal.send(embed=embed)
-
-        v0_morto = jogo["vida"][0] <= 0
-        v1_morto = jogo["vida"][1] <= 0
-        if v0_morto and v1_morto:
-            await canal.send("🤝 **EMPATE!** Os 2 cairam ao mesmo tempo!")
-            x1_ativo = False
-            return
-        if v0_morto:
-            v_stats, d_stats = registrar_resultado(p1, p0)
-            await canal.send(embed=discord.Embed(title="🏆 **FIM DO X1!** 🏆", description=f"{p1.mention} **VENCEU!!!**\n\n**{p1.display_name}** ({c1['nome']}) - V: {v_stats['vitorias']} D: {v_stats['derrotas']}\n**{p0.display_name}** ({c0['nome']}) - V: {d_stats['vitorias']} D: {d_stats['derrotas']}", color=0xFFD700))
-            x1_ativo = False
-            return
-        if v1_morto:
-            v_stats, d_stats = registrar_resultado(p0, p1)
-            await canal.send(embed=discord.Embed(title="🏆 **FIM DO X1!** 🏆", description=f"{p0.mention} **VENCEU!!!**\n\n**{p0.display_name}** ({c0['nome']}) - V: {v_stats['vitorias']} D: {v_stats['derrotas']}\n**{p1.display_name}** ({c1['nome']}) - V: {d_stats['vitorias']} D: {d_stats['derrotas']}", color=0xFFD700))
-            x1_ativo = False
-            return
-        jogo["round"] += 1
-        await asyncio.sleep(1)
-        await enviar_painel_escolha(canal, jogo)
-
-@bot.command(name="x1")
-async def x1(ctx):
-    global x1_ativo
-    if x1_ativo:
-        await ctx.send("Ja tem um X1 rolando! Espera acabar", delete_after=5)
-        return
-    x1_ativo = True
-    embed = discord.Embed(title="⚔ **ALGUEM ACEITA UM X1?** ⚔", description=f"{ctx.author.mention} ta chamando pro X1!\n\n**Regras:**\n❤ **200 de vida**\n⚔ **ATACAR:** dado 1-10, dano = **dado x ataque**\n🛡 **DEFENDER:** dado 1-10, escudo = **dado x defesa**\n💚 **CURAR:** dado 1-5, cura = **dado x cura**\n\nOs 2 escolhem juntos, os 2 rolam juntos.", color=0xFF8000)
-    embed.set_footer(text="A primeira pessoa que clicar em ACEITAR entra no X1!")
-    view = AceitarView(ctx.author, ctx.channel)
-    await ctx.send(embed=embed, view=view)
-
 keep_alive()
 bot.run(TOKEN)
