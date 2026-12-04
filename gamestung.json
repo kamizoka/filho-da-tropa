@@ -12,23 +12,23 @@
       "creditos": 43,
       "vitorias": 0,
       "vitorias_rinha": 0,
-      "jogos": 0,
+      "jogos": 1,
       "ultimo_daily": 1796346669
     },
     "949673740000718878": {
       "nome": "sara ๑",
-      "creditos": 110,
+      "creditos": 43,
       "vitorias": 0,
       "vitorias_rinha": 0,
-      "jogos": 0,
+      "jogos": 1,
       "ultimo_daily": 1796346695
     },
     "1546843452409389136": {
       "nome": "lucas",
-      "creditos": 33,
-      "vitorias": 0,
-      "vitorias_rinha": 0,
-      "jogos": 0
+      "creditos": 234,
+      "vitorias": 1,
+      "vitorias_rinha": 1,
+      "jogos": 1
     }
   }
 }
