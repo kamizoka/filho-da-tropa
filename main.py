@@ -86,7 +86,7 @@ def salvar_json(arquivo, dados):
 ARQUIVO="cachorrinho.json"
 def carregar(): return carregar_json(ARQUIVO)
 def salvar(d): salvar_json(ARQUIVO,d)
-# PELES - 23 no total, so as que tu mandou, nada inventado
+# PELES - 18 no total, so as que tu mandou, nada inventado
 PELES={
     "Nenhum": None,
     "Branco": "pele/pele_branco.png",
@@ -125,16 +125,7 @@ def get_itens(dados):
 def avatar_padrao(): return {"pele":"Branco","cabelo":"Nenhum","cor_cabelo":"Nenhum","camisa":"Nenhum","calca":"Nenhum","acessorio":"Nenhum","chapeu":"Nenhum","fundo":"Nenhum"}
 def get_avatar(dados, uid, nome):
     avs=dados.setdefault("avatares",{}); a=avs.get(str(uid))
-    if not a:
-        a=avatar_padrao(); a["nome"]=nome
-        import datetime
-        a["criado_em"]=datetime.datetime.now().strftime("%d/%m/%Y")
-        avs[str(uid)]=a; salvar(dados)
-    # quem ja tinha avatar e nao tinha data, bota a de agora sem apagar nada
-    if "criado_em" not in a:
-        import datetime
-        a["criado_em"]=datetime.datetime.now().strftime("%d/%m/%Y")
-        avs[str(uid)]=a; salvar(dados)
+    if not a: a=avatar_padrao(); a["nome"]=nome; avs[str(uid)]=a; salvar(dados)
     return a
 def montar_imagem(dados, cfg):
     W, H = 1000, 1000
@@ -211,10 +202,10 @@ async def apagar_comando(ctx):
     try: await ctx.message.delete()
     except Exception: pass
 class AvatarView(discord.ui.View):
-    def __init__(self, user): super().__init__(timeout=300); self.user=user; self.message=None
+    def __init__(self, user): super().__init__(timeout=300); self.user=user
     async def abrir_select(self, interaction, titulo, campo, opcoes):
         await interaction.response.defer(ephemeral=True)
-        view = SelectView(self.user, campo, opcoes, self.message, self)
+        view = SelectView(self.user, campo, opcoes)
         await interaction.followup.send(f"Escolhe **{titulo}**:", view=view, ephemeral=True)
     @discord.ui.button(label="🐶 Pele", style=discord.ButtonStyle.blurple)
     async def pele(self, interaction, button): await self.abrir_select(interaction, "Pele", "pele", list(PELES.keys()))
@@ -232,31 +223,28 @@ class AvatarView(discord.ui.View):
     async def chapeu(self, interaction, button): await self.abrir_select(interaction, "Chapeu", "chapeu", list(ROUPAS_CHAPEU.keys()))
     @discord.ui.button(label="🌆 Fundo", style=discord.ButtonStyle.gray)
     async def fundo(self, interaction, button): await self.abrir_select(interaction, "Fundo", "fundo", list(FUNDOS.keys()))
-    # Botão Ver removido - agora cada troca já atualiza a mensagem original sozinha
+    @discord.ui.button(label="👀 Ver meu cachorrinho", style=discord.ButtonStyle.red)
+    async def ver(self, interaction, button):
+        await interaction.response.defer(ephemeral=True)
+        dados=carregar(); cfg=get_avatar(dados, self.user.id, self.user.display_name)
+        buf=montar_imagem(dados, cfg); arq=discord.File(buf, filename="cachorrinho.png")
+        emb=discord.Embed(title=f"🐶 Cachorrinho de {self.user.display_name}", color=0x000000); emb.set_image(url="attachment://cachorrinho.png")
+        await interaction.followup.send(embed=emb, file=arq, ephemeral=True)
     @discord.ui.button(label="✅ SALVAR", style=discord.ButtonStyle.green)
     async def salvar_btn(self, interaction, button):
         await interaction.response.defer(ephemeral=True)
         dados=carregar(); get_avatar(dados, self.user.id, self.user.display_name); salvar(dados)
         await interaction.followup.send("✅ Cachorrinho salvo!", ephemeral=True)
 class SelectView(discord.ui.View):
-    def __init__(self, user, campo, opcoes, mensagem_principal=None, pai=None):
-        super().__init__(timeout=120); self.user=user; self.campo=campo; self.mensagem_principal=mensagem_principal; self.pai=pai
+    def __init__(self, user, campo, opcoes):
+        super().__init__(timeout=120); self.user=user; self.campo=campo
         sel = discord.ui.Select(placeholder=f"Escolhe - {campo}", options=[discord.SelectOption(label=o[:100]) for o in opcoes] if opcoes else [discord.SelectOption(label="Nenhum")])
         async def cb(interaction):
             if interaction.user.id != self.user.id:
                 await interaction.response.send_message("Só você pode trocar!", ephemeral=True); return
             await interaction.response.defer(ephemeral=True)
             dados=carregar(); cfg=get_avatar(dados, self.user.id, self.user.display_name); cfg[self.campo]=sel.values[0]; salvar(dados)
-            # Edita a mensagem original do !meuavatar com a foto nova e a listinha atualizada - sem spam
-            try:
-                if self.mensagem_principal is not None:
-                    buf2=montar_imagem(dados, cfg); arq2=discord.File(buf2, filename="cachorrinho.png")
-                    emb2=discord.Embed(title=f"🐶 Cachorrinho de {self.user.display_name}", description=descricao(cfg), color=0x000000)
-                    emb2.set_image(url="attachment://cachorrinho.png")
-                    await self.mensagem_principal.edit(embed=emb2, attachments=[arq2], view=self.pai)
-            except Exception as e:
-                print(f"Erro ao editar painel: {e}")
-            await interaction.followup.send(f"✅ Trocado! **{campo}: {sel.values[0]}**", ephemeral=True)
+            await interaction.followup.send(f"✅ Trocado! **{campo}: {sel.values[0]}** - Clica em 👀 Ver meu cachorrinho pra ver como ficou!", ephemeral=True)
         sel.callback=cb; self.add_item(sel)
 @bot.command(name="avatar")
 async def avatar_cmd(ctx, member: discord.Member = None):
@@ -267,49 +255,26 @@ async def avatar_cmd(ctx, member: discord.Member = None):
         if member: await ctx.send(f"{alvo.display_name} ainda nao criou! Manda ele dar `!meuavatar`", delete_after=8)
         else: await ctx.send("Você ainda não criou! Dá `!meuavatar` pra criar o seu!", delete_after=8)
         return
-    cfg=avs[str(alvo.id)]
-    # se avatar antigo nao tinha data, cria agora
-    if "criado_em" not in cfg:
-        import datetime
-        cfg["criado_em"]=datetime.datetime.now().strftime("%d/%m/%Y"); salvar(dados)
-    buf=montar_imagem(dados, cfg); arq=discord.File(buf, filename="cachorrinho.png")
-    # Estilo NotSoBot do print - so o !avatar fica branco, o !meuavatar continua preto
-    emb=discord.Embed(color=0xFFFFFF)
-    emb.set_author(name=f"Avatar de {alvo.display_name}", icon_url=alvo.display_avatar.url if alvo.display_avatar else None)
-    # infos bem discretas, tudo em cinza claro, sem gritar
-    infos=[]
-    if cfg.get("pele") and cfg.get("pele")!="Nenhum": infos.append(f"{cfg.get('pele')}")
-    if cfg.get("cabelo") and cfg.get("cabelo")!="Nenhum": infos.append(f"{cfg.get('cabelo')}")
-    if cfg.get("cor_cabelo") and cfg.get("cor_cabelo")!="Nenhum": infos.append(f"{cfg.get('cor_cabelo')}")
-    if cfg.get("camisa") and cfg.get("camisa")!="Nenhum": infos.append(f"{cfg.get('camisa')}")
-    if cfg.get("calca") and cfg.get("calca")!="Nenhum": infos.append(f"{cfg.get('calca')}")
-    if cfg.get("acessorio") and cfg.get("acessorio")!="Nenhum": infos.append(f"{cfg.get('acessorio')}")
-    if cfg.get("chapeu") and cfg.get("chapeu")!="Nenhum": infos.append(f"{cfg.get('chapeu')}")
-    if cfg.get("fundo") and cfg.get("fundo")!="Nenhum": infos.append(f"{cfg.get('fundo')}")
-    if not infos: infos.append("Nenhum")
-    emb.description=", ".join(infos) + f"\nCriado em *{cfg.get('criado_em','—')}*"
-    emb.set_image(url="attachment://cachorrinho.png")
-    emb.set_footer(text=f"Pedido por @{ctx.author.display_name}", icon_url=ctx.author.display_avatar.url if ctx.author.display_avatar else None)
+    cfg=avs[str(alvo.id)]; buf=montar_imagem(dados, cfg); arq=discord.File(buf, filename="cachorrinho.png")
+    emb=discord.Embed(title=f"🐶 Cachorrinho de {alvo.display_name}", color=0x000000); emb.set_image(url="attachment://cachorrinho.png")
     await ctx.send(embed=emb, file=arq)
 @bot.command(name="meuavatar")
 async def meuavatar(ctx):
     await apagar_comando(ctx)
     dados=carregar(); cfg=get_avatar(dados, ctx.author.id, ctx.author.display_name); salvar(dados)
     buf=montar_imagem(dados, cfg); arq=discord.File(buf, filename="cachorrinho.png")
-    emb=discord.Embed(title=f"🐶 Cachorrinho de {ctx.author.display_name}", description=descricao(cfg), color=0x000000)
+    emb=discord.Embed(title=f"🐶 Cachorrinho de {ctx.author.display_name}", color=0x000000)
     emb.set_image(url="attachment://cachorrinho.png")
-    view_panel = AvatarView(ctx.author)
-    msg_panel = await ctx.send(embed=emb, file=arq, view=view_panel)
-    view_panel.message = msg_panel
+    await ctx.send(embed=emb, file=arq, view=AvatarView(ctx.author))
 @bot.command(name="roupas")
 async def roupas(ctx):
     await apagar_comando(ctx)
-    texto=f"**🐶 PELE (23):** {', '.join([k for k in PELES.keys() if k!='Nenhum'])}\n**👕 CAMISA:** {', '.join([k for k in ROUPAS_CAMISA.keys() if k!='Nenhum']) or 'nenhuma ainda'}"
+    texto=f"**🐶 PELE (18):** {', '.join([k for k in PELES.keys() if k!='Nenhum'])}\n**👕 CAMISA:** {', '.join([k for k in ROUPAS_CAMISA.keys() if k!='Nenhum']) or 'nenhuma ainda'}"
     await ctx.send(f"👕 **O QUE JA TEM NO BOT**\n\n{texto}", delete_after=20)
 @bot.command(name="ajuda")
 async def ajuda(ctx):
     await apagar_comando(ctx)
-    texto="**🐶 CACHORRINHO - COMANDOS**\n\n**!meuavatar** - Edita o SEU\n**!avatar** - Ve o SEU\n**!avatar @pessoa** - Vê o de alguém\n**!roupas** - Ve o que ja tem\n**!ajuda** - Mostra isso aqui"
+    texto="**🐶 CACHORRINHO - COMANDOS**\n\n**!meuavatar** - Edita o SEU\n**!avatar** - Ve o SEU\n**!avatar @pessoa** - Vê o de alguém\n**!roupas** - Ve o que ja tem\n**!dl** - Baixa vídeo sem marca / imagem / print do site (responde a mensagem com o link)\n**!ajuda** - Mostra isso aqui"
     await ctx.send(f"{ctx.author.mention} {texto}", delete_after=20)
 @bot.command(name="backup")
 @commands.has_permissions(administrator=True)
@@ -319,6 +284,111 @@ async def backup(ctx):
 async def ajuda_slash(interaction: discord.Interaction):
     texto="**🐶 CACHORRINHO - COMANDOS**\n\n**!meuavatar** - Edita o SEU\n**!avatar** - Ve o SEU\n**!avatar @pessoa** - Vê o de alguém"
     await interaction.response.send_message(texto, ephemeral=True)
+@bot.command(name="dl")
+async def dl_cmd(ctx):
+    """!dl - Baixa o que tiver na mensagem de cima ou na mensagem respondida.
+    - Se for vídeo do TikTok / Instagram / Shorts / Reels -> tenta mandar sem marca d'água
+    - Se for imagem -> manda a imagem
+    - Se for link de site -> manda um print da tela inicial do site (não dá pra mexer no site, só ver o print)
+    Como usar: responde a mensagem com o link/imagem com !dl, ou manda !dl logo depois da mensagem com o link.
+    """
+    await apagar_comando(ctx)
+    alvo_msg = None
+    # 1) Se respondeu uma mensagem, usa ela
+    if ctx.message.reference and ctx.message.reference.message_id:
+        try:
+            alvo_msg = await ctx.channel.fetch_message(ctx.message.reference.message_id)
+        except Exception:
+            alvo_msg = None
+    # 2) Se não respondeu, pega a mensagem anterior no canal (a de cima)
+    if alvo_msg is None:
+        try:
+            async for m in ctx.channel.history(limit=5, before=ctx.message):
+                # Pula mensagens do próprio bot e mensagens vazias
+                if m.author.id == bot.user.id:
+                    continue
+                alvo_msg = m
+                break
+        except Exception:
+            alvo_msg = None
+    if alvo_msg is None:
+        await ctx.send("Manda o `!dl` respondendo a mensagem com o link/imagem, ou manda ele logo depois dela!", delete_after=10)
+        return
+    # 3) Se a mensagem tem anexo (imagem/vídeo), manda ele direto
+    if alvo_msg.attachments:
+        for att in alvo_msg.attachments:
+            try:
+                # Baixa o anexo e reenvia (sem marca d'água, porque já é o arquivo original)
+                async with aiohttp.ClientSession() as s:
+                    async with s.get(att.url) as r:
+                        if r.status == 200:
+                            dados = await r.read()
+                            buf = io.BytesIO(dados)
+                            await ctx.send(file=discord.File(buf, filename=att.filename))
+                            return
+            except Exception as e:
+                print(f"[dl] Erro anexo: {e}")
+        await ctx.send("Não consegui baixar esse arquivo!", delete_after=10)
+        return
+    # 4) Procura link na mensagem
+    import re
+    texto = alvo_msg.content or ""
+    links = re.findall(r"https?://\S+", texto)
+    if not links:
+        await ctx.send("Não achei nenhum link nem imagem na mensagem de cima! Responde a mensagem com o link com `!dl`", delete_after=10)
+        return
+    url = links[0].strip("<>")
+    # Limpa o link
+    url = url.rstrip(").,!")
+    await ctx.send(f"Baixando... `{url[:80]}`", delete_after=5)
+    dominio = url.lower()
+    # 5) Se for imagem direta, baixa e manda
+    if any(dominio.split("?")[0].endswith(ext) for ext in [".png", ".jpg", ".jpeg", ".gif", ".webp"]):
+        try:
+            async with aiohttp.ClientSession() as s:
+                async with s.get(url, headers={"User-Agent": "Mozilla/5.0"}) as r:
+                    if r.status == 200:
+                        dados = await r.read()
+                        nome = url.split("/")[-1].split("?")[0] or "imagem.png"
+                        await ctx.send(file=discord.File(io.BytesIO(dados), filename=nome))
+                        return
+        except Exception as e:
+            print(f"[dl] Erro imagem: {e}")
+    # 6) Se for TikTok / Instagram / YouTube Shorts / Reels / Twitter - tenta baixar sem marca d'água com yt-dlp
+    eh_video = any(x in dominio for x in ["tiktok.com", "instagram.com", "youtube.com/shorts", "youtu.be", "twitter.com", "x.com", "facebook.com/reel", "fb.watch"])
+    if eh_video:
+        try:
+            import subprocess, tempfile, glob
+            # yt-dlp precisa estar no requirements.txt - se não tiver, cai pro print
+            with tempfile.TemporaryDirectory() as tmp:
+                # Tenta baixar sem marca d'água (yt-dlp já pega a versão sem marca do TikTok quando dá)
+                cmd = ["yt-dlp", "-f", "mp4/best", "--no-playlist", "-o", f"{tmp}/video.%(ext)s", "--max-filesize", "25M", url]
+                proc = await asyncio.to_thread(subprocess.run, cmd, capture_output=True, text=True, timeout=60)
+                arquivos = glob.glob(f"{tmp}/video.*")
+                if arquivos:
+                    await ctx.send(file=discord.File(arquivos[0], filename="video_sem_marca.mp4"))
+                    return
+                print(f"[dl] yt-dlp falhou: {proc.stderr[:500] if proc.stderr else proc.stdout[:500]}")
+                # Cai pro print do link como fallback
+        except Exception as e:
+            print(f"[dl] Erro yt-dlp: {e}")
+        # Fallback: manda o link + print da página
+        await ctx.send(f"Não consegui baixar o vídeo sem marca d'água direto (o TikTok/Instagram bloqueia às vezes). Tenta de novo em uns minutos, ou me manda o link do vídeo de novo!")
+        # Continua pra tentar o print abaixo
+    # 7) Se for site normal - manda o print da tela inicial (não dá pra mexer no site, só ver)
+    try:
+        # Usa o serviço de print image.thum.io (grátis, sem chave)
+        print_url = f"https://image.thum.io/get/width/1200/crop/800/noanimate/{url}"
+        async with aiohttp.ClientSession() as s:
+            async with s.get(print_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=aiohttp.ClientTimeout(total=30)) as r:
+                if r.status == 200:
+                    dados = await r.read()
+                    await ctx.send(f"Print da tela inicial de: {url}", file=discord.File(io.BytesIO(dados), filename="print_site.png"))
+                    return
+    except Exception as e:
+        print(f"[dl] Erro print: {e}")
+    await ctx.send(f"Não consegui baixar isso! Link: {url}")
+
 @bot.event
 async def on_ready():
     print(f"Logado como {bot.user} - CACHORRINHO"); _gh_carregar_thread(ARQUIVO)
