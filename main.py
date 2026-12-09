@@ -479,11 +479,16 @@ async def tiktokrandom_cmd(ctx, hashtag: str = None):
             except Exception: pass
             await ctx.send(f"Não consegui pegar vídeo agora, tenta de novo! (erro: {erro_final[:100]})")
             return
+        # Tira os vídeos que vieram vazios (None) - era isso que dava o erro 'NoneType has no attribute get'
+        videos = [v for v in videos if isinstance(v, dict)]
+        if not videos:
+            await ctx.send("Não consegui pegar vídeo agora, tenta de novo!")
+            return
         video = random.choice(videos)
         # Pega o link do vídeo de vários jeitos, porque a API muda o nome do campo
         play_url = None
         for campo in ["play", "wmplay", "download", "play_addr"]:
-            v = video.get(campo)
+            v = video.get(campo) or None
             if isinstance(v, str) and v.startswith("http"):
                 play_url = v
                 break
@@ -493,10 +498,11 @@ async def tiktokrandom_cmd(ctx, hashtag: str = None):
                     play_url = lst[0]
                     break
         # Se só tem o id, monta o link e baixa com yt-dlp
-        titulo = video.get("title") or video.get("desc") or "Vídeo aleatório do TikTok"
+        titulo = (video.get("title") or video.get("desc") or "Vídeo aleatório do TikTok") or "Vídeo aleatório do TikTok"
         autor = "TikTok"
-        if isinstance(video.get("author"), dict):
-            autor = video.get("author", {}).get("nickname") or video.get("author", {}).get("unique_id") or "TikTok"
+        _autor = video.get("author") or {}
+        if isinstance(_autor, dict):
+            autor = _autor.get("nickname") or _autor.get("unique_id") or "TikTok"
         # Se não tem link direto, baixa com yt-dlp pelo id
         dados_video = None
         if play_url:
