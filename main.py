@@ -86,7 +86,7 @@ def salvar_json(arquivo, dados):
 ARQUIVO="cachorrinho.json"
 def carregar(): return carregar_json(ARQUIVO)
 def salvar(d): salvar_json(ARQUIVO,d)
-# PELES - 18 no total, so as que tu mandou, nada inventado
+# PELES - 23 no total, so as que tu mandou, nada inventado
 PELES={
     "Nenhum": None,
     "Branco": "pele/pele_branco.png",
@@ -125,7 +125,16 @@ def get_itens(dados):
 def avatar_padrao(): return {"pele":"Branco","cabelo":"Nenhum","cor_cabelo":"Nenhum","camisa":"Nenhum","calca":"Nenhum","acessorio":"Nenhum","chapeu":"Nenhum","fundo":"Nenhum"}
 def get_avatar(dados, uid, nome):
     avs=dados.setdefault("avatares",{}); a=avs.get(str(uid))
-    if not a: a=avatar_padrao(); a["nome"]=nome; avs[str(uid)]=a; salvar(dados)
+    if not a:
+        a=avatar_padrao(); a["nome"]=nome
+        import datetime
+        a["criado_em"]=datetime.datetime.now().strftime("%d/%m/%Y")
+        avs[str(uid)]=a; salvar(dados)
+    # quem ja tinha avatar e nao tinha data, bota a de agora sem apagar nada
+    if "criado_em" not in a:
+        import datetime
+        a["criado_em"]=datetime.datetime.now().strftime("%d/%m/%Y")
+        avs[str(uid)]=a; salvar(dados)
     return a
 def montar_imagem(dados, cfg):
     W, H = 1000, 1000
@@ -202,10 +211,10 @@ async def apagar_comando(ctx):
     try: await ctx.message.delete()
     except Exception: pass
 class AvatarView(discord.ui.View):
-    def __init__(self, user): super().__init__(timeout=300); self.user=user
+    def __init__(self, user): super().__init__(timeout=300); self.user=user; self.message=None
     async def abrir_select(self, interaction, titulo, campo, opcoes):
         await interaction.response.defer(ephemeral=True)
-        view = SelectView(self.user, campo, opcoes)
+        view = SelectView(self.user, campo, opcoes, self.message, self)
         await interaction.followup.send(f"Escolhe **{titulo}**:", view=view, ephemeral=True)
     @discord.ui.button(label="🐶 Pele", style=discord.ButtonStyle.blurple)
     async def pele(self, interaction, button): await self.abrir_select(interaction, "Pele", "pele", list(PELES.keys()))
@@ -223,28 +232,31 @@ class AvatarView(discord.ui.View):
     async def chapeu(self, interaction, button): await self.abrir_select(interaction, "Chapeu", "chapeu", list(ROUPAS_CHAPEU.keys()))
     @discord.ui.button(label="🌆 Fundo", style=discord.ButtonStyle.gray)
     async def fundo(self, interaction, button): await self.abrir_select(interaction, "Fundo", "fundo", list(FUNDOS.keys()))
-    @discord.ui.button(label="👀 Ver meu cachorrinho", style=discord.ButtonStyle.red)
-    async def ver(self, interaction, button):
-        await interaction.response.defer(ephemeral=True)
-        dados=carregar(); cfg=get_avatar(dados, self.user.id, self.user.display_name)
-        buf=montar_imagem(dados, cfg); arq=discord.File(buf, filename="cachorrinho.png")
-        emb=discord.Embed(title=f"🐶 Cachorrinho de {self.user.display_name}", color=0x000000); emb.set_image(url="attachment://cachorrinho.png")
-        await interaction.followup.send(embed=emb, file=arq, ephemeral=True)
+    # Botão Ver removido - agora cada troca já atualiza a mensagem original sozinha
     @discord.ui.button(label="✅ SALVAR", style=discord.ButtonStyle.green)
     async def salvar_btn(self, interaction, button):
         await interaction.response.defer(ephemeral=True)
         dados=carregar(); get_avatar(dados, self.user.id, self.user.display_name); salvar(dados)
         await interaction.followup.send("✅ Cachorrinho salvo!", ephemeral=True)
 class SelectView(discord.ui.View):
-    def __init__(self, user, campo, opcoes):
-        super().__init__(timeout=120); self.user=user; self.campo=campo
+    def __init__(self, user, campo, opcoes, mensagem_principal=None, pai=None):
+        super().__init__(timeout=120); self.user=user; self.campo=campo; self.mensagem_principal=mensagem_principal; self.pai=pai
         sel = discord.ui.Select(placeholder=f"Escolhe - {campo}", options=[discord.SelectOption(label=o[:100]) for o in opcoes] if opcoes else [discord.SelectOption(label="Nenhum")])
         async def cb(interaction):
             if interaction.user.id != self.user.id:
                 await interaction.response.send_message("Só você pode trocar!", ephemeral=True); return
             await interaction.response.defer(ephemeral=True)
             dados=carregar(); cfg=get_avatar(dados, self.user.id, self.user.display_name); cfg[self.campo]=sel.values[0]; salvar(dados)
-            await interaction.followup.send(f"✅ Trocado! **{campo}: {sel.values[0]}** - Clica em 👀 Ver meu cachorrinho pra ver como ficou!", ephemeral=True)
+            # Edita a mensagem original do !meuavatar com a foto nova e a listinha atualizada - sem spam
+            try:
+                if self.mensagem_principal is not None:
+                    buf2=montar_imagem(dados, cfg); arq2=discord.File(buf2, filename="cachorrinho.png")
+                    emb2=discord.Embed(title=f"🐶 Cachorrinho de {self.user.display_name}", description=descricao(cfg), color=0x000000)
+                    emb2.set_image(url="attachment://cachorrinho.png")
+                    await self.mensagem_principal.edit(embed=emb2, attachments=[arq2], view=self.pai)
+            except Exception as e:
+                print(f"Erro ao editar painel: {e}")
+            await interaction.followup.send(f"✅ Trocado! **{campo}: {sel.values[0]}**", ephemeral=True)
         sel.callback=cb; self.add_item(sel)
 @bot.command(name="avatar")
 async def avatar_cmd(ctx, member: discord.Member = None):
@@ -255,21 +267,44 @@ async def avatar_cmd(ctx, member: discord.Member = None):
         if member: await ctx.send(f"{alvo.display_name} ainda nao criou! Manda ele dar `!meuavatar`", delete_after=8)
         else: await ctx.send("Você ainda não criou! Dá `!meuavatar` pra criar o seu!", delete_after=8)
         return
-    cfg=avs[str(alvo.id)]; buf=montar_imagem(dados, cfg); arq=discord.File(buf, filename="cachorrinho.png")
-    emb=discord.Embed(title=f"🐶 Cachorrinho de {alvo.display_name}", color=0x000000); emb.set_image(url="attachment://cachorrinho.png")
+    cfg=avs[str(alvo.id)]
+    # se avatar antigo nao tinha data, cria agora
+    if "criado_em" not in cfg:
+        import datetime
+        cfg["criado_em"]=datetime.datetime.now().strftime("%d/%m/%Y"); salvar(dados)
+    buf=montar_imagem(dados, cfg); arq=discord.File(buf, filename="cachorrinho.png")
+    # Estilo NotSoBot do print - so o !avatar fica branco, o !meuavatar continua preto
+    emb=discord.Embed(color=0xFFFFFF)
+    emb.set_author(name=f"Avatar de {alvo.display_name}", icon_url=alvo.display_avatar.url if alvo.display_avatar else None)
+    # infos bem discretas, tudo em cinza claro, sem gritar
+    infos=[]
+    if cfg.get("pele") and cfg.get("pele")!="Nenhum": infos.append(f"{cfg.get('pele')}")
+    if cfg.get("cabelo") and cfg.get("cabelo")!="Nenhum": infos.append(f"{cfg.get('cabelo')}")
+    if cfg.get("cor_cabelo") and cfg.get("cor_cabelo")!="Nenhum": infos.append(f"{cfg.get('cor_cabelo')}")
+    if cfg.get("camisa") and cfg.get("camisa")!="Nenhum": infos.append(f"{cfg.get('camisa')}")
+    if cfg.get("calca") and cfg.get("calca")!="Nenhum": infos.append(f"{cfg.get('calca')}")
+    if cfg.get("acessorio") and cfg.get("acessorio")!="Nenhum": infos.append(f"{cfg.get('acessorio')}")
+    if cfg.get("chapeu") and cfg.get("chapeu")!="Nenhum": infos.append(f"{cfg.get('chapeu')}")
+    if cfg.get("fundo") and cfg.get("fundo")!="Nenhum": infos.append(f"{cfg.get('fundo')}")
+    if not infos: infos.append("Nenhum")
+    emb.description=", ".join(infos) + f"\nCriado em *{cfg.get('criado_em','—')}*"
+    emb.set_image(url="attachment://cachorrinho.png")
+    emb.set_footer(text=f"Pedido por @{ctx.author.display_name}", icon_url=ctx.author.display_avatar.url if ctx.author.display_avatar else None)
     await ctx.send(embed=emb, file=arq)
 @bot.command(name="meuavatar")
 async def meuavatar(ctx):
     await apagar_comando(ctx)
     dados=carregar(); cfg=get_avatar(dados, ctx.author.id, ctx.author.display_name); salvar(dados)
     buf=montar_imagem(dados, cfg); arq=discord.File(buf, filename="cachorrinho.png")
-    emb=discord.Embed(title=f"🐶 Cachorrinho de {ctx.author.display_name}", color=0x000000)
+    emb=discord.Embed(title=f"🐶 Cachorrinho de {ctx.author.display_name}", description=descricao(cfg), color=0x000000)
     emb.set_image(url="attachment://cachorrinho.png")
-    await ctx.send(embed=emb, file=arq, view=AvatarView(ctx.author))
+    view_panel = AvatarView(ctx.author)
+    msg_panel = await ctx.send(embed=emb, file=arq, view=view_panel)
+    view_panel.message = msg_panel
 @bot.command(name="roupas")
 async def roupas(ctx):
     await apagar_comando(ctx)
-    texto=f"**🐶 PELE (18):** {', '.join([k for k in PELES.keys() if k!='Nenhum'])}\n**👕 CAMISA:** {', '.join([k for k in ROUPAS_CAMISA.keys() if k!='Nenhum']) or 'nenhuma ainda'}"
+    texto=f"**🐶 PELE (23):** {', '.join([k for k in PELES.keys() if k!='Nenhum'])}\n**👕 CAMISA:** {', '.join([k for k in ROUPAS_CAMISA.keys() if k!='Nenhum']) or 'nenhuma ainda'}"
     await ctx.send(f"👕 **O QUE JA TEM NO BOT**\n\n{texto}", delete_after=20)
 @bot.command(name="ajuda")
 async def ajuda(ctx):
