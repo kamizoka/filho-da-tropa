@@ -16,7 +16,7 @@ intents = discord.Intents.default(); intents.members=True; intents.message_conte
 bot = commands.Bot(command_prefix="!", intents=intents)
 GITHUB_TOKEN = os.getenv("GITHUB_TOKEN", "")
 GITHUB_REPO = os.getenv("GITHUB_REPO", "Kamizoka/filho-da-tropa")
-GITHUB_BRANCH = os.getenv("GITHUB_BRANCH", "main")
+GITHUB_BRANCH = os.getenv("GITHUB_BRANCH", "principal")
 _CACHE={}; _CACHE_TEMPO={}
 def _gh_headers():
     h={"Accept":"application/vnd.github+json","User-Agent":"Cachorrinho-Bot"}
@@ -89,28 +89,28 @@ def salvar(d): salvar_json(ARQUIVO,d)
 # PELES - 18 no total, so as que tu mandou, nada inventado
 PELES={
     "Nenhum": None,
-    "Azul Marinho": "peles/pele_azul_marinho.png",
-    "Marrom": "peles/pele_marrom.png",
-    "Laranja": "peles/pele_laranja.png",
-    "Verde Limao": "peles/pele_verde_limao.png",
-    "Caramelo": "peles/pele_caramelo.png",
-    "Roxo": "peles/pele_roxo.png",
-    "Lilas": "peles/pele_lilas.png",
-    "Azul": "peles/pele_azul.png",
-    "Azul Claro": "peles/pele_azul_claro.png",
-    "Verde Escuro": "peles/pele_verde_escuro.png",
-    "Verde": "peles/pele_verde.png",
-    "Rosa Velho": "peles/pele_rosa_velho.png",
-    "Vermelho": "peles/pele_vermelho.png",
-    "Magenta": "peles/pele_magenta.png",
-    "Lilas Claro": "peles/pele_lilas_claro.png",
-    "Preto": "peles/pele_preto.png",
-    "Cinza Escuro": "peles/pele_cinza_escuro.png",
-    "Grafite": "peles/pele_grafite.png",
-    "Marrom Claro": "peles/pele_marrom_claro.png",
-    "Pessego": "peles/pele_pessego.png",
-    "Creme": "peles/pele_creme.png",
-    "Marfim": "peles/pele_marfim.png",
+    "Azul Marinho": "pele/pele_azul_marinho.png",
+    "Marrom": "pele/pele_marrom.png",
+    "Laranja": "pele/pele_laranja.png",
+    "Verde Limao": "pele/pele_verde_limao.png",
+    "Caramelo": "pele/pele_caramelo.png",
+    "Roxo": "pele/pele_roxo.png",
+    "Lilas": "pele/pele_lilas.png",
+    "Azul": "pele/pele_azul.png",
+    "Azul Claro": "pele/pele_azul_claro.png",
+    "Verde Escuro": "pele/pele_verde_escuro.png",
+    "Verde": "pele/pele_verde.png",
+    "Rosa Velho": "pele/pele_rosa_velho.png",
+    "Vermelho": "pele/pele_vermelho.png",
+    "Magenta": "pele/pele_magenta.png",
+    "Lilas Claro": "pele/pele_lilas_claro.png",
+    "Preto": "pele/pele_preto.png",
+    "Cinza Escuro": "pele/pele_cinza_escuro.png",
+    "Grafite": "pele/pele_grafite.png",
+    "Marrom Claro": "pele/pele_marrom_claro.png",
+    "Pessego": "pele/pele_pessego.png",
+    "Creme": "pele/pele_creme.png",
+    "Marfim": "pele/pele_marfim.png",
 }
 CORES_CABELO={"Nenhum": None}
 FUNDOS={"Nenhum": None}
@@ -140,7 +140,7 @@ def montar_imagem(dados, cfg):
     caminho_pele = PELES.get(pele)
     base = None
     try:
-        if caminho_pele and isinstance(caminho_pele, str) and caminho_pele.startswith("peles/"):
+        if caminho_pele and isinstance(caminho_pele, str) and caminho_pele.startswith("pele/"):
             if os.path.exists(caminho_pele):
                 base = Image.open(caminho_pele).convert("RGBA")
             else:
