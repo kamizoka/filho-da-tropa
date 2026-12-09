@@ -89,6 +89,7 @@ def salvar(d): salvar_json(ARQUIVO,d)
 # PELES - 18 no total, so as que tu mandou, nada inventado
 PELES={
     "Nenhum": None,
+    "Branco": "pele/pele_branco.png",
     "Azul Marinho": "pele/pele_azul_marinho.png",
     "Marrom": "pele/pele_marrom.png",
     "Laranja": "pele/pele_laranja.png",
@@ -121,22 +122,18 @@ ROUPAS_CHAPEU={"Nenhum": None}
 CABELOS={"Nenhum": None}
 def get_itens(dados):
     return {"camisa": ROUPAS_CAMISA, "calca": ROUPAS_CALCA, "acessorio": ROUPAS_ACESSORIO, "chapeu": ROUPAS_CHAPEU, "cabelo": CABELOS}
-def avatar_padrao(): return {"pele":"Nenhum","cabelo":"Nenhum","cor_cabelo":"Nenhum","camisa":"Nenhum","calca":"Nenhum","acessorio":"Nenhum","chapeu":"Nenhum","fundo":"Nenhum"}
+def avatar_padrao(): return {"pele":"Branco","cabelo":"Nenhum","cor_cabelo":"Nenhum","camisa":"Nenhum","calca":"Nenhum","acessorio":"Nenhum","chapeu":"Nenhum","fundo":"Nenhum"}
 def get_avatar(dados, uid, nome):
     avs=dados.setdefault("avatares",{}); a=avs.get(str(uid))
     if not a: a=avatar_padrao(); a["nome"]=nome; avs[str(uid)]=a; salvar(dados)
     return a
 def montar_imagem(dados, cfg):
-    W,H = 882, 1913
-    # Fundo branco por enquanto pra o cachorro aparecer no Discord (transparente aparece preto no Discord e some o traço)
-    # Quando tiver fundos de verdade, aqui vai colar o fundo escolhido embaixo do cachorro
-    fundo_cfg = cfg.get("fundo", "Nenhum")
-    if fundo_cfg and fundo_cfg != "Nenhum":
-        # depois a gente coloca a imagem do fundo aqui
-        canvas = Image.new("RGBA", (W,H), (255,255,255,255))
-    else:
-        canvas = Image.new("RGBA", (W,H), (255,255,255,255))
-    pele = cfg.get("pele","Nenhum")
+    W, H = 1000, 1000
+    canvas = Image.new("RGBA", (W, H), (240, 240, 245, 255))
+    from PIL import ImageDraw
+    d = ImageDraw.Draw(canvas)
+    d.ellipse([250, 870, 750, 950], fill=(170, 170, 185, 255))
+    pele = cfg.get("pele", "Branco")
     caminho_pele = PELES.get(pele)
     base = None
     try:
@@ -155,7 +152,6 @@ def montar_imagem(dados, cfg):
                 base = Image.open(io.BytesIO(resp.read())).convert("RGBA")
     except Exception as e:
         print(f"Erro base pele {pele} caminho {caminho_pele}: {e}")
-        # Tenta de novo pelo raw com outro jeito, se falhar usa base branca pra não ficar só branco sem cachorro
         base = None
         try:
             import urllib.request as _ur
@@ -163,12 +159,22 @@ def montar_imagem(dados, cfg):
             req2 = _ur.Request(url2, headers={"User-Agent": "Mozilla/5.0"})
             with _ur.urlopen(req2, timeout=15) as resp2:
                 base = Image.open(io.BytesIO(resp2.read())).convert("RGBA")
-                print(f"Base carregada no retry: {caminho_pele}")
         except Exception as e2:
             print(f"Retry falhou tambem: {e2}")
-            base = Image.new("RGBA", (W,H), (255,255,255,255))
-    base = base.resize((W,H), Image.LANCZOS)
-    canvas.alpha_composite(base)
+            base = Image.new("RGBA", (500, 800), (255,255,255,255))
+    nova_largura = 345
+    nova_altura = 780
+    if base is not None:
+        bw, bh = base.size
+        nova_altura = 780
+        nova_largura = int(bw * nova_altura / bh)
+        base = base.resize((nova_largura, nova_altura), Image.LANCZOS)
+        x = (W - nova_largura) // 2
+        y = 80
+        canvas.alpha_composite(base, (x, y))
+    else:
+        x = 327
+        y = 80
     itens_codigo = get_itens(dados)
     for cat in ["cabelo","calca","camisa","acessorio","chapeu"]:
         nome = cfg.get(cat, "Nenhum")
@@ -177,18 +183,17 @@ def montar_imagem(dados, cfg):
             if caminho and isinstance(caminho, str) and caminho.startswith("roupas/"):
                 try:
                     if os.path.exists(caminho):
-                        camada = Image.open(caminho).convert("RGBA").resize((W,H))
+                        camada = Image.open(caminho).convert("RGBA")
                     else:
                         url = f"https://raw.githubusercontent.com/{GITHUB_REPO}/{GITHUB_BRANCH}/{caminho}"
                         with urllib.request.urlopen(url, timeout=10) as resp:
-                            camada = Image.open(io.BytesIO(resp.read())).convert("RGBA").resize((W,H))
-                    canvas.alpha_composite(camada)
+                            camada = Image.open(io.BytesIO(resp.read())).convert("RGBA")
+                    camada = camada.resize((nova_largura, nova_altura), Image.LANCZOS)
+                    canvas.alpha_composite(camada, (x, y))
                 except Exception as e:
                     print(f"Erro camada {cat} {nome}: {e}")
-    # Converte pra RGB com fundo branco opaco pra o Discord não mostrar como preto/transparente
-    final = Image.new("RGB", canvas.size, (255,255,255))
+    final = Image.new("RGB", canvas.size, (240,240,245))
     final.paste(canvas, mask=canvas.split()[3] if canvas.mode=="RGBA" else None)
-    final.thumbnail((500, 1100))
     buf = io.BytesIO(); final.save(buf, format="PNG"); buf.seek(0)
     return buf
 def descricao(cfg):
