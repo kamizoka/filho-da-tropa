@@ -128,7 +128,14 @@ def get_avatar(dados, uid, nome):
     return a
 def montar_imagem(dados, cfg):
     W,H = 882, 1913
-    canvas = Image.new("RGBA", (W,H), (0,0,0,0))  # fundo transparente pra não bugar os fundos depois
+    # Fundo branco por enquanto pra o cachorro aparecer no Discord (transparente aparece preto no Discord e some o traço)
+    # Quando tiver fundos de verdade, aqui vai colar o fundo escolhido embaixo do cachorro
+    fundo_cfg = cfg.get("fundo", "Nenhum")
+    if fundo_cfg and fundo_cfg != "Nenhum":
+        # depois a gente coloca a imagem do fundo aqui
+        canvas = Image.new("RGBA", (W,H), (255,255,255,255))
+    else:
+        canvas = Image.new("RGBA", (W,H), (255,255,255,255))
     pele = cfg.get("pele","Nenhum")
     caminho_pele = PELES.get(pele)
     base = None
@@ -149,7 +156,7 @@ def montar_imagem(dados, cfg):
     except Exception as e:
         print("Erro base:", e)
         base = Image.new("RGBA", (W,H), (255,255,255,0))
-    base = base.resize((W,H))
+    base = base.resize((W,H), Image.LANCZOS)
     canvas.alpha_composite(base)
     itens_codigo = get_itens(dados)
     for cat in ["cabelo","calca","camisa","acessorio","chapeu"]:
