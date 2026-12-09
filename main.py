@@ -407,24 +407,24 @@ async def dl_cmd(ctx, *, argumento: str = None):
 @bot.command(name="tiktokrandom")
 @commands.cooldown(1, 15, commands.BucketType.user)
 async def tiktokrandom_cmd(ctx, hashtag: str = None):
-    """!tiktokrandom - Manda um vídeo aleatório do TikTok (sem marca d'água)"""
     await apagar_comando(ctx)
     msg = await ctx.send("Pegando um vídeo aleatório... 🎲")
+    def _safe(obj, chave, padrao=None):
+        # Helper que NUNCA quebra com NoneType has no attribute get
+        if not isinstance(obj, dict):
+            return padrao
+        v = obj.get(chave, padrao)
+        return padrao if v is None else v
     try:
         videos = []
         erro_final = ""
-        # JEITO 1 - tikwm feed (o que tava dando erro)
-        # JEITO 2 - tikwm trending
-        # JEITO 3 - yt-dlp pegando os em alta do TikTok
-        # Ele tenta os 3, se um falhar vai pro próximo, não trava no primeiro
         async with aiohttp.ClientSession() as s:
-            # Tenta hashtag primeiro se mandou hashtag
             if hashtag:
                 tag = hashtag.replace("#", "").replace(" ", "")
                 urls_tentar = [
                     f"https://api.tikwm.com/api/hashtag/posts?hashtag={tag}&count=20",
-                    f"https://api.tikwm.com/api/feed/list?count=20&hd=1",
-                    f"https://api.tikwm.com/api/trending?count=20",
+                    "https://api.tikwm.com/api/feed/list?count=20&hd=1",
+                    "https://api.tikwm.com/api/trending?count=20",
                 ]
             else:
                 urls_tentar = [
@@ -439,71 +439,76 @@ async def tiktokrandom_cmd(ctx, hashtag: str = None):
                             erro_final = f"API retornou {r.status}"
                             continue
                         dados = await r.json()
-                        # A API muda o formato às vezes, tenta todos os formatos
+                        if not isinstance(dados, dict):
+                            erro_final = "API voltou sem dict"
+                            continue
+                        d = _safe(dados, "data", {})
                         lista = []
-                        if isinstance(dados, dict):
-                            d = dados.get("data", {})
-                            if isinstance(d, dict):
-                                lista = d.get("videos", []) or d.get("list", []) or d.get("items", []) or []
-                            elif isinstance(d, list):
-                                lista = d
-                        elif isinstance(dados, list):
-                            lista = dados
+                        if isinstance(d, dict):
+                            lista = _safe(d, "videos", []) or _safe(d, "list", []) or _safe(d, "items", []) or []
+                        elif isinstance(d, list):
+                            lista = d
+                        # Filtra tudo que não é dict / que é None - era aqui que dava o erro
+                        lista = [v for v in lista if isinstance(v, dict)]
                         if lista:
                             videos = lista
                             break
                         else:
                             erro_final = f"API voltou vazia: {url_api}"
                 except Exception as e:
+                    import traceback; traceback.print_exc()
                     erro_final = str(e)[:200]
                     continue
-        # Se nenhum jeito da API funcionou, tenta com yt-dlp nos em alta
         if not videos:
             try:
                 import subprocess, tempfile, glob as glob2, json as json2
                 with tempfile.TemporaryDirectory() as tmp:
-                    # yt-dlp consegue listar os vídeos em alta do TikTok
                     cmd = ["yt-dlp", "--flat-playlist", "-J", "--no-playlist", "https://www.tiktok.com/foryou"]
                     proc = await asyncio.to_thread(subprocess.run, cmd, capture_output=True, text=True, timeout=30)
                     if proc.stdout:
-                        j = json2.loads(proc.stdout)
-                        entradas = j.get("entries", []) or []
+                        try:
+                            j = json2.loads(proc.stdout)
+                        except Exception:
+                            j = {}
+                        if not isinstance(j, dict):
+                            j = {}
+                        entradas = _safe(j, "entries", []) or []
                         for e in entradas[:20]:
-                            uid = e.get("id") or e.get("url")
+                            if not isinstance(e, dict):
+                                continue
+                            uid = _safe(e, "id") or _safe(e, "url")
                             if uid:
-                                videos.append({"id": uid, "play": f"https://www.tiktok.com/@x/video/{uid}", "title": e.get("title", "Vídeo aleatório")})
+                                videos.append({"id": uid, "play": f"https://www.tiktok.com/@x/video/{uid}", "title": _safe(e, "title", "Vídeo aleatório") or "Vídeo aleatório"})
             except Exception as e:
+                import traceback; traceback.print_exc()
                 erro_final = str(e)[:200]
+        videos = [v for v in videos if isinstance(v, dict)]
         if not videos:
             try: await msg.delete()
             except Exception: pass
             await ctx.send(f"Não consegui pegar vídeo agora, tenta de novo! (erro: {erro_final[:100]})")
             return
-        # Tira os vídeos que vieram vazios (None) - era isso que dava o erro 'NoneType has no attribute get'
-        videos = [v for v in videos if isinstance(v, dict)]
-        if not videos:
-            await ctx.send("Não consegui pegar vídeo agora, tenta de novo!")
-            return
         video = random.choice(videos)
-        # Pega o link do vídeo de vários jeitos, porque a API muda o nome do campo
+        if not isinstance(video, dict):
+            video = {}
         play_url = None
         for campo in ["play", "wmplay", "download", "play_addr"]:
-            v = video.get(campo) or None
+            v = _safe(video, campo)
             if isinstance(v, str) and v.startswith("http"):
                 play_url = v
                 break
             if isinstance(v, dict):
-                lst = v.get("url_list", [])
-                if lst:
+                lst = _safe(v, "url_list", []) or []
+                if lst and isinstance(lst[0], str):
                     play_url = lst[0]
                     break
-        # Se só tem o id, monta o link e baixa com yt-dlp
-        titulo = (video.get("title") or video.get("desc") or "Vídeo aleatório do TikTok") or "Vídeo aleatório do TikTok"
-        autor = "TikTok"
-        _autor = video.get("author") or {}
-        if isinstance(_autor, dict):
-            autor = _autor.get("nickname") or _autor.get("unique_id") or "TikTok"
-        # Se não tem link direto, baixa com yt-dlp pelo id
+        titulo = _safe(video, "title") or _safe(video, "desc") or "Vídeo aleatório do TikTok"
+        if not isinstance(titulo, str):
+            titulo = "Vídeo aleatório do TikTok"
+        _autor = _safe(video, "author", {}) or {}
+        if not isinstance(_autor, dict):
+            _autor = {}
+        autor = _safe(_autor, "nickname") or _safe(_autor, "unique_id") or "TikTok"
         dados_video = None
         if play_url:
             try:
@@ -515,16 +520,10 @@ async def tiktokrandom_cmd(ctx, hashtag: str = None):
                 print(f"[tiktokrandom] Erro baixar play: {e}")
                 dados_video = None
         if dados_video is None:
-            # Última tentativa: yt-dlp pelo link do vídeo
             try:
                 import subprocess, tempfile, glob as glob2
-                vid_id = video.get("id") or video.get("aweme_id")
-                link_yt = None
-                if vid_id and not play_url:
-                    # Tenta achar o link original
-                    link_yt = video.get("share_url") or video.get("url")
-                elif play_url:
-                    link_yt = play_url
+                vid_id = _safe(video, "id") or _safe(video, "aweme_id")
+                link_yt = _safe(video, "share_url") or _safe(video, "url") or play_url
                 if link_yt or vid_id:
                     with tempfile.TemporaryDirectory() as tmp:
                         alvo = link_yt or f"https://www.tiktok.com/@x/video/{vid_id}"
@@ -542,10 +541,11 @@ async def tiktokrandom_cmd(ctx, hashtag: str = None):
             await ctx.send("Achei o vídeo mas não consegui baixar ele, tenta de novo!")
             return
         if len(dados_video) > 25 * 1024 * 1024:
-            await ctx.send(f"Vídeo muito grande pro Discord! Tenta de novo que vem outro!")
+            await ctx.send("Vídeo muito grande pro Discord! Tenta de novo que vem outro!")
             return
         await ctx.send(f"🎲 **{autor}**: {str(titulo)[:100]}", file=discord.File(io.BytesIO(dados_video), filename="tiktok_random.mp4"))
     except Exception as e:
+        import traceback; traceback.print_exc()
         print(f"[tiktokrandom] Erro geral: {e}")
         try: await msg.delete()
         except Exception: pass
