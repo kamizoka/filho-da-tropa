@@ -3,3 +3,4 @@ python-dotenv
 Flask
 Pillow
 aiohttp
+yt-dlp
