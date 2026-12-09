@@ -128,8 +128,7 @@ def get_avatar(dados, uid, nome):
     return a
 def montar_imagem(dados, cfg):
     W,H = 882, 1913
-    cor_fundo = "#FFFFFF"
-    canvas = Image.new("RGBA", (W,H), cor_fundo)
+    canvas = Image.new("RGBA", (W,H), (0,0,0,0))  # fundo transparente pra não bugar os fundos depois
     pele = cfg.get("pele","Nenhum")
     caminho_pele = PELES.get(pele)
     base = None
