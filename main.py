@@ -154,8 +154,19 @@ def montar_imagem(dados, cfg):
             with urllib.request.urlopen(url, timeout=10) as resp:
                 base = Image.open(io.BytesIO(resp.read())).convert("RGBA")
     except Exception as e:
-        print("Erro base:", e)
-        base = Image.new("RGBA", (W,H), (255,255,255,0))
+        print(f"Erro base pele {pele} caminho {caminho_pele}: {e}")
+        # Tenta de novo pelo raw com outro jeito, se falhar usa base branca pra não ficar só branco sem cachorro
+        base = None
+        try:
+            import urllib.request as _ur
+            url2 = f"https://raw.githubusercontent.com/{GITHUB_REPO}/{GITHUB_BRANCH}/{caminho_pele}"
+            req2 = _ur.Request(url2, headers={"User-Agent": "Mozilla/5.0"})
+            with _ur.urlopen(req2, timeout=15) as resp2:
+                base = Image.open(io.BytesIO(resp2.read())).convert("RGBA")
+                print(f"Base carregada no retry: {caminho_pele}")
+        except Exception as e2:
+            print(f"Retry falhou tambem: {e2}")
+            base = Image.new("RGBA", (W,H), (255,255,255,255))
     base = base.resize((W,H), Image.LANCZOS)
     canvas.alpha_composite(base)
     itens_codigo = get_itens(dados)
@@ -174,8 +185,11 @@ def montar_imagem(dados, cfg):
                     canvas.alpha_composite(camada)
                 except Exception as e:
                     print(f"Erro camada {cat} {nome}: {e}")
-    canvas.thumbnail((500, 1100))
-    buf = io.BytesIO(); canvas.save(buf, format="PNG"); buf.seek(0)
+    # Converte pra RGB com fundo branco opaco pra o Discord não mostrar como preto/transparente
+    final = Image.new("RGB", canvas.size, (255,255,255))
+    final.paste(canvas, mask=canvas.split()[3] if canvas.mode=="RGBA" else None)
+    final.thumbnail((500, 1100))
+    buf = io.BytesIO(); final.save(buf, format="PNG"); buf.seek(0)
     return buf
 def descricao(cfg):
     return f"🐶 **Pele:** {cfg.get('pele')}\n💇 **Cabelo:** {cfg.get('cabelo')} - {cfg.get('cor_cabelo')}\n👕 **Camisa:** {cfg.get('camisa')}\n👖 **Calca:** {cfg.get('calca')}\n🕶️ **Acessorio:** {cfg.get('acessorio')}\n🎩 **Chapeu:** {cfg.get('chapeu')}\n🌆 **Fundo:** {cfg.get('fundo')}"
@@ -209,7 +223,7 @@ class AvatarView(discord.ui.View):
         await interaction.response.defer(ephemeral=True)
         dados=carregar(); cfg=get_avatar(dados, self.user.id, self.user.display_name)
         buf=montar_imagem(dados, cfg); arq=discord.File(buf, filename="cachorrinho.png")
-        emb=discord.Embed(title=f"🐶 CACHORRINHO DE {self.user.display_name.upper()}", description=descricao(cfg), color=0x000000); emb.set_image(url="attachment://cachorrinho.png")
+        emb=discord.Embed(title=f"🐶 Cachorrinho de {self.user.display_name}", color=0x000000); emb.set_image(url="attachment://cachorrinho.png")
         await interaction.followup.send(embed=emb, file=arq, ephemeral=True)
     @discord.ui.button(label="✅ SALVAR", style=discord.ButtonStyle.green)
     async def salvar_btn(self, interaction, button):
@@ -237,14 +251,14 @@ async def avatar_cmd(ctx, member: discord.Member = None):
         else: await ctx.send("Você ainda não criou! Dá `!meuavatar` pra criar o seu!", delete_after=8)
         return
     cfg=avs[str(alvo.id)]; buf=montar_imagem(dados, cfg); arq=discord.File(buf, filename="cachorrinho.png")
-    emb=discord.Embed(title=f"🐶 CACHORRINHO DE {alvo.display_name.upper()}", description=descricao(cfg), color=0x000000); emb.set_image(url="attachment://cachorrinho.png")
+    emb=discord.Embed(title=f"🐶 Cachorrinho de {alvo.display_name}", color=0x000000); emb.set_image(url="attachment://cachorrinho.png")
     await ctx.send(embed=emb, file=arq)
 @bot.command(name="meuavatar")
 async def meuavatar(ctx):
     await apagar_comando(ctx)
     dados=carregar(); cfg=get_avatar(dados, ctx.author.id, ctx.author.display_name); salvar(dados)
     buf=montar_imagem(dados, cfg); arq=discord.File(buf, filename="cachorrinho.png")
-    emb=discord.Embed(title=f"🐶 EDITAR MEU CACHORRINHO - {ctx.author.display_name.upper()}", description=descricao(cfg)+"\n\nClica nos botoes pra trocar!\nDepois clica em 👀 pra ver e ✅ pra salvar.", color=0x000000)
+    emb=discord.Embed(title=f"🐶 Cachorrinho de {ctx.author.display_name}", color=0x000000)
     emb.set_image(url="attachment://cachorrinho.png")
     await ctx.send(embed=emb, file=arq, view=AvatarView(ctx.author))
 @bot.command(name="roupas")
