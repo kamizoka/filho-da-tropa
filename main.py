@@ -1,6 +1,6 @@
 import discord
 from discord.ext import commands
-import os, random, re, asyncio, threading, json, base64, time, urllib.request, urllib.error, io, aiohttp
+import os, random, asyncio, threading, json, base64, time, urllib.request, urllib.error, io, aiohttp
 from flask import Flask
 from dotenv import load_dotenv
 from PIL import Image
@@ -266,11 +266,15 @@ async def meuavatar(ctx):
     emb=discord.Embed(title=f"🐶 Cachorrinho de {ctx.author.display_name}", color=0x000000)
     emb.set_image(url="attachment://cachorrinho.png")
     await ctx.send(embed=emb, file=arq, view=AvatarView(ctx.author))
-
+@bot.command(name="roupas")
+async def roupas(ctx):
+    await apagar_comando(ctx)
+    texto=f"**🐶 PELE (18):** {', '.join([k for k in PELES.keys() if k!='Nenhum'])}\n**👕 CAMISA:** {', '.join([k for k in ROUPAS_CAMISA.keys() if k!='Nenhum']) or 'nenhuma ainda'}"
+    await ctx.send(f"👕 **O QUE JA TEM NO BOT**\n\n{texto}", delete_after=20)
 @bot.command(name="ajuda")
 async def ajuda(ctx):
     await apagar_comando(ctx)
-    texto="**🐶 CACHORRINHO - COMANDOS**\n\n**!meuavatar** - Edita o SEU\n**!avatar** - Ve o SEU\n**!avatar @pessoa** - Vê o de alguém\n**!dl** - Baixa vídeo sem marca / imagem / print do site (responde a msg, ou !dl <link>, ou !dl @pessoa)\n**!tiktokrandom** - Manda um vídeo aleatório do TikTok\n**!ajuda** - Mostra isso aqui"
+    texto="**🐶 CACHORRINHO - COMANDOS**\n\n**!meuavatar** - Edita o SEU\n**!avatar** - Ve o SEU\n**!avatar @pessoa** - Vê o de alguém\n**!roupas** - Ve o que ja tem\n**!ajuda** - Mostra isso aqui"
     await ctx.send(f"{ctx.author.mention} {texto}", delete_after=20)
 @bot.command(name="backup")
 @commands.has_permissions(administrator=True)
@@ -280,168 +284,6 @@ async def backup(ctx):
 async def ajuda_slash(interaction: discord.Interaction):
     texto="**🐶 CACHORRINHO - COMANDOS**\n\n**!meuavatar** - Edita o SEU\n**!avatar** - Ve o SEU\n**!avatar @pessoa** - Vê o de alguém"
     await interaction.response.send_message(texto, ephemeral=True)
-
-@bot.command(name="dl")
-@commands.cooldown(1, 2, commands.BucketType.user)
-async def dl_cmd(ctx, *, argumento: str = None):
-    """!dl - Baixa o que tiver na mensagem de cima ou na mensagem respondida."""
-    await apagar_comando(ctx)
-    # 3 jeitos de usar:
-    # 1) !dl -> pega a mensagem de cima ou a respondida
-    # 2) !dl <link> -> baixa esse link direto
-    # 3) !dl @pessoa -> pega o link/imagem que essa pessoa mandou lá em cima
-    link_direto = None
-    alvo_msg = None
-    membro_marcado = None
-    if argumento:
-        argumento = argumento.strip()
-        if argumento.startswith("http"):
-            link_direto = argumento.split()[0]
-        elif ctx.message.mentions:
-            membro_marcado = ctx.message.mentions[0]
-        elif argumento:
-            for m in ctx.guild.members if ctx.guild else []:
-                if argumento.lower() in m.display_name.lower() or argumento.lower() in m.name.lower():
-                    membro_marcado = m
-                    break
-    if membro_marcado is not None:
-        try:
-            async for m in ctx.channel.history(limit=50, before=ctx.message):
-                if m.author.id != membro_marcado.id:
-                    continue
-                if m.attachments or "http" in (m.content or ""):
-                    alvo_msg = m
-                    break
-        except Exception:
-            pass
-        if alvo_msg is None:
-            await ctx.send(f"Não achei nenhum link nem imagem de {membro_marcado.mention} lá em cima!", delete_after=10)
-            return
-    elif link_direto is None:
-        if ctx.message.reference and ctx.message.reference.message_id:
-            try:
-                alvo_msg = await ctx.channel.fetch_message(ctx.message.reference.message_id)
-            except Exception:
-                alvo_msg = None
-        if alvo_msg is None:
-            try:
-                async for m in ctx.channel.history(limit=5, before=ctx.message):
-                    if m.author.id == bot.user.id:
-                        continue
-                    alvo_msg = m
-                    break
-            except Exception:
-                alvo_msg = None
-    if link_direto is None and alvo_msg is None:
-        await ctx.send("Manda o `!dl` respondendo a mensagem com o link/imagem, ou manda ele logo depois dela!", delete_after=10)
-        return
-    if link_direto is not None:
-        class _MsgFake:
-            def __init__(self, txt):
-                self.content = txt
-                self.attachments = []
-        alvo_msg = _MsgFake(link_direto)
-    if alvo_msg.attachments:
-        for att in alvo_msg.attachments:
-            try:
-                async with aiohttp.ClientSession() as s:
-                    async with s.get(att.url) as r:
-                        if r.status == 200:
-                            dados = await r.read()
-                            await ctx.send(file=discord.File(io.BytesIO(dados), filename=att.filename))
-                            return
-            except Exception as e:
-                print(f"[dl] Erro anexo: {e}")
-        await ctx.send("Não consegui baixar esse arquivo!", delete_after=10)
-        return
-    texto = alvo_msg.content or ""
-    links = re.findall(r"https?://\S+", texto)
-    if not links:
-        await ctx.send("Não achei nenhum link nem imagem na mensagem de cima! Responde a mensagem com o link com `!dl`", delete_after=10)
-        return
-    url = links[0].strip("<>").rstrip(").,!")
-    await ctx.send(f"Baixando... `{url[:80]}`", delete_after=5)
-    dominio = url.lower()
-    if any(dominio.split("?")[0].endswith(ext) for ext in [".png", ".jpg", ".jpeg", ".gif", ".webp"]):
-        try:
-            async with aiohttp.ClientSession() as s:
-                async with s.get(url, headers={"User-Agent": "Mozilla/5.0"}) as r:
-                    if r.status == 200:
-                        dados = await r.read()
-                        nome = url.split("/")[-1].split("?")[0] or "imagem.png"
-                        await ctx.send(file=discord.File(io.BytesIO(dados), filename=nome))
-                        return
-        except Exception as e:
-            print(f"[dl] Erro imagem: {e}")
-    eh_video = any(x in dominio for x in ["tiktok.com", "instagram.com", "youtube.com/shorts", "youtu.be", "twitter.com", "x.com", "facebook.com/reel", "fb.watch"])
-    if eh_video:
-        try:
-            import subprocess, tempfile, glob
-            with tempfile.TemporaryDirectory() as tmp:
-                cmd = ["yt-dlp", "-f", "mp4/best", "--no-playlist", "-o", f"{tmp}/video.%(ext)s", "--max-filesize", "25M", url]
-                proc = await asyncio.to_thread(subprocess.run, cmd, capture_output=True, text=True, timeout=60)
-                arquivos = glob.glob(f"{tmp}/video.*")
-                if arquivos:
-                    await ctx.send(file=discord.File(arquivos[0], filename="video_sem_marca.mp4"))
-                    return
-                print(f"[dl] yt-dlp falhou")
-        except Exception as e:
-            print(f"[dl] Erro yt-dlp: {e}")
-        await ctx.send(f"Não consegui baixar o vídeo sem marca d'água direto (o TikTok/Instagram bloqueia às vezes). Tenta de novo em uns minutos!")
-    try:
-        print_url = f"https://image.thum.io/get/width/1200/crop/800/noanimate/{url}"
-        async with aiohttp.ClientSession() as s:
-            async with s.get(print_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=aiohttp.ClientTimeout(total=30)) as r:
-                if r.status == 200:
-                    dados = await r.read()
-                    await ctx.send(f"Print da tela inicial de: {url}", file=discord.File(io.BytesIO(dados), filename="print_site.png"))
-                    return
-    except Exception as e:
-        print(f"[dl] Erro print: {e}")
-    await ctx.send(f"Não consegui baixar isso! Link: {url}")
-
-@bot.command(name="tiktokrandom")
-@commands.cooldown(1, 15, commands.BucketType.user)
-async def tiktokrandom_cmd(ctx, hashtag: str = None):
-    await apagar_comando(ctx)
-    msg = await ctx.send("Pegando um vídeo aleatório... 🎲")
-    try:
-        import subprocess, tempfile, glob, json
-        # Pega a lista de vídeos em alta (ou da hashtag) com yt-dlp
-        if hashtag:
-            url_lista = f"https://www.tiktok.com/tag/{hashtag.replace('#', '').replace(' ', '')}"
-        else:
-            url_lista = "https://www.tiktok.com/foryou"
-        proc = await asyncio.to_thread(subprocess.run, ["yt-dlp", "--flat-playlist", "-J", url_lista], capture_output=True, text=True, timeout=30)
-        dados = json.loads(proc.stdout) if proc.stdout else {}
-        lista = dados.get("entries", []) if isinstance(dados, dict) else []
-        lista = [v for v in lista if isinstance(v, dict) and v.get("id")]
-        if not lista:
-            await msg.delete()
-            await ctx.send("Não consegui pegar vídeo agora, tenta de novo!")
-            return
-        video = random.choice(lista)
-        link = video.get("url") or f"https://www.tiktok.com/@x/video/{video.get('id')}"
-        titulo = video.get("title", "Vídeo aleatório do TikTok")
-        # Baixa o vídeo escolhido
-        with tempfile.TemporaryDirectory() as tmp:
-            proc2 = await asyncio.to_thread(subprocess.run, ["yt-dlp", "-f", "mp4/best", "-o", f"{tmp}/video.%(ext)s", "--max-filesize", "25M", link], capture_output=True, text=True, timeout=60)
-            arquivos = glob.glob(f"{tmp}/video.*")
-            if not arquivos:
-                await msg.delete()
-                await ctx.send("Achei o vídeo mas não consegui baixar ele, tenta de novo!")
-                return
-            with open(arquivos[0], "rb") as f:
-                dados_video = f.read()
-        await msg.delete()
-        await ctx.send(f"🎲 {titulo[:100]}", file=discord.File(io.BytesIO(dados_video), filename="tiktok_random.mp4"))
-    except Exception as e:
-        print(f"[tiktokrandom] Erro: {e}")
-        try: await msg.delete()
-        except Exception: pass
-        await ctx.send("Deu erro pegando o vídeo aleatório, tenta de novo!")
-
-
 @bot.event
 async def on_ready():
     print(f"Logado como {bot.user} - CACHORRINHO"); _gh_carregar_thread(ARQUIVO)
@@ -449,10 +291,6 @@ async def on_ready():
     except Exception: pass
 @bot.event
 async def on_command_error(ctx, error):
-    if isinstance(error, commands.CommandOnCooldown):
-        segundos = int(error.retry_after)
-        await ctx.send(f"Calma aí! Espera mais {segundos}s pra usar de novo! ⏳", delete_after=5)
-        return
     if isinstance(error, commands.CheckFailure): return
     raise error
 keep_alive()
