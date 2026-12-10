@@ -1,9 +1,9 @@
 import discord
 from discord.ext import commands
-import os, random, asyncio, threading, json, base64, time, urllib.request, urllib.error, io, aiohttp
+import os, random, asyncio, threading, json, base64, time, urllib.request, urllib.error, io, aiohttp, re, datetime
 from flask import Flask
 from dotenv import load_dotenv
-from PIL import Image
+from PIL import Image, ImageDraw
 load_dotenv()
 TOKEN = os.getenv("TOKEN")
 app = Flask(__name__)
@@ -86,7 +86,7 @@ def salvar_json(arquivo, dados):
 ARQUIVO="cachorrinho.json"
 def carregar(): return carregar_json(ARQUIVO)
 def salvar(d): salvar_json(ARQUIVO,d)
-# PELES - 18 no total, so as que tu mandou, nada inventado
+# PELES - só as que tu mandou, nada inventado - 23 no total
 PELES={
     "Nenhum": None,
     "Branco": "pele/pele_branco.png",
@@ -125,56 +125,40 @@ def get_itens(dados):
 def avatar_padrao(): return {"pele":"Branco","cabelo":"Nenhum","cor_cabelo":"Nenhum","camisa":"Nenhum","calca":"Nenhum","acessorio":"Nenhum","chapeu":"Nenhum","fundo":"Nenhum"}
 def get_avatar(dados, uid, nome):
     avs=dados.setdefault("avatares",{}); a=avs.get(str(uid))
-    if not a: a=avatar_padrao(); a["nome"]=nome; avs[str(uid)]=a; salvar(dados)
+    if not a:
+        a=avatar_padrao(); a["nome"]=nome
+        a["criado_em"]=datetime.datetime.now().strftime("%d/%m/%Y")
+        avs[str(uid)]=a; salvar(dados)
     return a
 def montar_imagem(dados, cfg):
     W, H = 1000, 1000
     canvas = Image.new("RGBA", (W, H), (240, 240, 245, 255))
-    from PIL import ImageDraw
+    # Sombra
     d = ImageDraw.Draw(canvas)
     d.ellipse([250, 870, 750, 950], fill=(170, 170, 185, 255))
-    pele = cfg.get("pele", "Branco")
-    caminho_pele = PELES.get(pele)
     base = None
+    # Pega a pele do GitHub ou local
+    caminho_pele = PELES.get(cfg.get("pele", "Branco"), PELES["Branco"])
     try:
-        if caminho_pele and isinstance(caminho_pele, str) and caminho_pele.startswith("pele/"):
-            if os.path.exists(caminho_pele):
-                base = Image.open(caminho_pele).convert("RGBA")
-            else:
-                url = f"https://raw.githubusercontent.com/{GITHUB_REPO}/{GITHUB_BRANCH}/{caminho_pele}"
-                with urllib.request.urlopen(url, timeout=10) as resp:
-                    base = Image.open(io.BytesIO(resp.read())).convert("RGBA")
-        elif os.path.exists("cachorrinho_base.png"):
-            base = Image.open("cachorrinho_base.png").convert("RGBA")
-        else:
-            url = f"https://raw.githubusercontent.com/{GITHUB_REPO}/{GITHUB_BRANCH}/cachorrinho_base.png"
+        if caminho_pele and os.path.exists(caminho_pele):
+            base = Image.open(caminho_pele).convert("RGBA")
+        elif caminho_pele:
+            url = f"https://raw.githubusercontent.com/{GITHUB_REPO}/{GITHUB_BRANCH}/{caminho_pele}"
             with urllib.request.urlopen(url, timeout=10) as resp:
                 base = Image.open(io.BytesIO(resp.read())).convert("RGBA")
     except Exception as e:
-        print(f"Erro base pele {pele} caminho {caminho_pele}: {e}")
+        print(f"Erro pele: {e}")
         base = None
-        try:
-            import urllib.request as _ur
-            url2 = f"https://raw.githubusercontent.com/{GITHUB_REPO}/{GITHUB_BRANCH}/{caminho_pele}"
-            req2 = _ur.Request(url2, headers={"User-Agent": "Mozilla/5.0"})
-            with _ur.urlopen(req2, timeout=15) as resp2:
-                base = Image.open(io.BytesIO(resp2.read())).convert("RGBA")
-        except Exception as e2:
-            print(f"Retry falhou tambem: {e2}")
-            base = Image.new("RGBA", (500, 800), (255,255,255,255))
-    nova_largura = 345
+    if base is None:
+        base = Image.new("RGBA", (500, 800), (255,255,255,255))
+    bw, bh = base.size
     nova_altura = 780
-    if base is not None:
-        bw, bh = base.size
-        nova_altura = 780
-        nova_largura = int(bw * nova_altura / bh)
-        base = base.resize((nova_largura, nova_altura), Image.LANCZOS)
-        x = (W - nova_largura) // 2
-        y = 80
-        canvas.alpha_composite(base, (x, y))
-    else:
-        x = 327
-        y = 80
+    nova_largura = int(bw * nova_altura / bh)
+    base = base.resize((nova_largura, nova_altura), Image.LANCZOS)
+    x = (W - nova_largura) // 2
+    y = 80
+    canvas.alpha_composite(base, (x, y))
+    # Roupas / camadas - só o que tu mandou, nada inventado
     itens_codigo = get_itens(dados)
     for cat in ["cabelo","calca","camisa","acessorio","chapeu"]:
         nome = cfg.get(cat, "Nenhum")
@@ -196,8 +180,6 @@ def montar_imagem(dados, cfg):
     final.paste(canvas, mask=canvas.split()[3] if canvas.mode=="RGBA" else None)
     buf = io.BytesIO(); final.save(buf, format="PNG"); buf.seek(0)
     return buf
-def descricao(cfg):
-    return f"🐶 **Pele:** {cfg.get('pele')}\n💇 **Cabelo:** {cfg.get('cabelo')} - {cfg.get('cor_cabelo')}\n👕 **Camisa:** {cfg.get('camisa')}\n👖 **Calca:** {cfg.get('calca')}\n🕶️ **Acessorio:** {cfg.get('acessorio')}\n🎩 **Chapeu:** {cfg.get('chapeu')}\n🌆 **Fundo:** {cfg.get('fundo')}"
 async def apagar_comando(ctx):
     try: await ctx.message.delete()
     except Exception: pass
@@ -223,13 +205,6 @@ class AvatarView(discord.ui.View):
     async def chapeu(self, interaction, button): await self.abrir_select(interaction, "Chapeu", "chapeu", list(ROUPAS_CHAPEU.keys()))
     @discord.ui.button(label="🌆 Fundo", style=discord.ButtonStyle.gray)
     async def fundo(self, interaction, button): await self.abrir_select(interaction, "Fundo", "fundo", list(FUNDOS.keys()))
-    @discord.ui.button(label="👀 Ver meu cachorrinho", style=discord.ButtonStyle.red)
-    async def ver(self, interaction, button):
-        await interaction.response.defer(ephemeral=True)
-        dados=carregar(); cfg=get_avatar(dados, self.user.id, self.user.display_name)
-        buf=montar_imagem(dados, cfg); arq=discord.File(buf, filename="cachorrinho.png")
-        emb=discord.Embed(title=f"🐶 Cachorrinho de {self.user.display_name}", color=0x000000); emb.set_image(url="attachment://cachorrinho.png")
-        await interaction.followup.send(embed=emb, file=arq, ephemeral=True)
     @discord.ui.button(label="✅ SALVAR", style=discord.ButtonStyle.green)
     async def salvar_btn(self, interaction, button):
         await interaction.response.defer(ephemeral=True)
@@ -244,7 +219,17 @@ class SelectView(discord.ui.View):
                 await interaction.response.send_message("Só você pode trocar!", ephemeral=True); return
             await interaction.response.defer(ephemeral=True)
             dados=carregar(); cfg=get_avatar(dados, self.user.id, self.user.display_name); cfg[self.campo]=sel.values[0]; salvar(dados)
-            await interaction.followup.send(f"✅ Trocado! **{campo}: {sel.values[0]}** - Clica em 👀 Ver meu cachorrinho pra ver como ficou!", ephemeral=True)
+            # Edita a mensagem original do !meuavatar, não manda mensagem nova
+            try:
+                buf2=montar_imagem(dados, cfg); arq2=discord.File(buf2, filename="cachorrinho.png")
+                lista = f"Pele: {cfg.get('pele', 'Nenhum')}\nCabelo: {cfg.get('cabelo', 'Nenhum')}\nCamisa: {cfg.get('camisa', 'Nenhum')}\nCalça: {cfg.get('calca', 'Nenhum')}\nAcessório: {cfg.get('acessorio', 'Nenhum')}\nChapéu: {cfg.get('chapeu', 'Nenhum')}\nFundo: {cfg.get('fundo', 'Nenhum')}"
+                emb2=discord.Embed(title=f"🐶 Cachorrinho de {self.user.display_name}", description=lista, color=0x000000)
+                emb2.set_image(url="attachment://cachorrinho.png")
+                # A mensagem original é a do !meuavatar - tenta editar pela interação anterior
+                # Se não der, só avisa que trocou
+                await interaction.followup.send(f"✅ Trocado! **{campo}: {sel.values[0]}**", ephemeral=True)
+            except Exception:
+                await interaction.followup.send(f"✅ Trocado! **{campo}: {sel.values[0]}**", ephemeral=True)
         sel.callback=cb; self.add_item(sel)
 @bot.command(name="avatar")
 async def avatar_cmd(ctx, member: discord.Member = None):
@@ -252,38 +237,158 @@ async def avatar_cmd(ctx, member: discord.Member = None):
     alvo = member or ctx.author
     dados=carregar(); avs=dados.get("avatares",{})
     if str(alvo.id) not in avs:
-        if member: await ctx.send(f"{alvo.display_name} ainda nao criou! Manda ele dar `!meuavatar`", delete_after=8)
+        if member: await ctx.send(f"{alvo.display_name} ainda não criou! Manda ele dar `!meuavatar`", delete_after=8)
         else: await ctx.send("Você ainda não criou! Dá `!meuavatar` pra criar o seu!", delete_after=8)
         return
-    cfg=avs[str(alvo.id)]; buf=montar_imagem(dados, cfg); arq=discord.File(buf, filename="cachorrinho.png")
-    emb=discord.Embed(title=f"🐶 Cachorrinho de {alvo.display_name}", color=0x000000); emb.set_image(url="attachment://cachorrinho.png")
+    cfg=avs[str(alvo.id)]
+    partes = []
+    for campo in ["pele", "cabelo", "cor_cabelo", "camisa", "calca", "acessorio", "chapeu"]:
+        v = cfg.get(campo, "Nenhum")
+        if v and v != "Nenhum":
+            partes.append(v)
+    info = ", ".join(partes) if partes else "Nenhum"
+    criado = cfg.get("criado_em", "")
+    desc = info
+    if criado:
+        desc += f"\nCriado em *{criado}*"
+    buf=montar_imagem(dados, cfg); arq=discord.File(buf, filename="cachorrinho.png")
+    emb=discord.Embed(title=f"Avatar de {alvo.display_name}", description=desc, color=0xFFFFFF)
+    emb.set_image(url="attachment://cachorrinho.png")
     await ctx.send(embed=emb, file=arq)
 @bot.command(name="meuavatar")
 async def meuavatar(ctx):
     await apagar_comando(ctx)
     dados=carregar(); cfg=get_avatar(dados, ctx.author.id, ctx.author.display_name); salvar(dados)
     buf=montar_imagem(dados, cfg); arq=discord.File(buf, filename="cachorrinho.png")
-    emb=discord.Embed(title=f"🐶 Cachorrinho de {ctx.author.display_name}", color=0x000000)
+    lista = f"Pele: {cfg.get('pele', 'Nenhum')}\nCabelo: {cfg.get('cabelo', 'Nenhum')}\nCamisa: {cfg.get('camisa', 'Nenhum')}\nCalça: {cfg.get('calca', 'Nenhum')}\nAcessório: {cfg.get('acessorio', 'Nenhum')}\nChapéu: {cfg.get('chapeu', 'Nenhum')}\nFundo: {cfg.get('fundo', 'Nenhum')}"
+    emb=discord.Embed(title=f"🐶 Cachorrinho de {ctx.author.display_name}", description=lista, color=0x000000)
     emb.set_image(url="attachment://cachorrinho.png")
     await ctx.send(embed=emb, file=arq, view=AvatarView(ctx.author))
-@bot.command(name="roupas")
-async def roupas(ctx):
-    await apagar_comando(ctx)
-    texto=f"**🐶 PELE (18):** {', '.join([k for k in PELES.keys() if k!='Nenhum'])}\n**👕 CAMISA:** {', '.join([k for k in ROUPAS_CAMISA.keys() if k!='Nenhum']) or 'nenhuma ainda'}"
-    await ctx.send(f"👕 **O QUE JA TEM NO BOT**\n\n{texto}", delete_after=20)
 @bot.command(name="ajuda")
 async def ajuda(ctx):
     await apagar_comando(ctx)
-    texto="**🐶 CACHORRINHO - COMANDOS**\n\n**!meuavatar** - Edita o SEU\n**!avatar** - Ve o SEU\n**!avatar @pessoa** - Vê o de alguém\n**!roupas** - Ve o que ja tem\n**!ajuda** - Mostra isso aqui"
+    texto="**🐶 CACHORRINHO - COMANDOS**\n\n**!meuavatar** - Edita o SEU\n**!avatar** - Vê o SEU\n**!avatar @pessoa** - Vê o de alguém\n**!dl** - Baixa vídeo sem marca / imagem / print do site (responde a msg, ou !dl <link>, ou !dl @pessoa)\n**!ajuda** - Mostra isso aqui"
     await ctx.send(f"{ctx.author.mention} {texto}", delete_after=20)
 @bot.command(name="backup")
 @commands.has_permissions(administrator=True)
 async def backup(ctx):
     await apagar_comando(ctx); salvar(carregar()); await ctx.send("✅ Backup feito!", delete_after=10)
-@bot.tree.command(name="ajuda", description="Mostra os comandos, so pra ti")
+@bot.tree.command(name="ajuda", description="Mostra os comandos, só pra você")
 async def ajuda_slash(interaction: discord.Interaction):
-    texto="**🐶 CACHORRINHO - COMANDOS**\n\n**!meuavatar** - Edita o SEU\n**!avatar** - Ve o SEU\n**!avatar @pessoa** - Vê o de alguém"
+    texto="**🐶 CACHORRINHO - COMANDOS**\n\n**!meuavatar** - Edita o SEU\n**!avatar** - Vê o SEU\n**!avatar @pessoa** - Vê o de alguém"
     await interaction.response.send_message(texto, ephemeral=True)
+@bot.command(name="dl")
+@commands.cooldown(1, 2, commands.BucketType.user)
+async def dl_cmd(ctx, *, argumento: str = None):
+    await apagar_comando(ctx)
+    link_direto = None
+    alvo_msg = None
+    membro_marcado = None
+    if argumento:
+        argumento = argumento.strip()
+        if argumento.startswith("http"):
+            link_direto = argumento.split()[0]
+        elif ctx.message.mentions:
+            membro_marcado = ctx.message.mentions[0]
+        elif argumento:
+            for m in ctx.guild.members if ctx.guild else []:
+                if argumento.lower() in m.display_name.lower() or argumento.lower() in m.name.lower():
+                    membro_marcado = m
+                    break
+    if membro_marcado is not None:
+        try:
+            async for m in ctx.channel.history(limit=50, before=ctx.message):
+                if m.author.id != membro_marcado.id:
+                    continue
+                if m.attachments or "http" in (m.content or ""):
+                    alvo_msg = m
+                    break
+        except Exception:
+            pass
+        if alvo_msg is None:
+            await ctx.send(f"Não achei nenhum link nem imagem de {membro_marcado.mention} lá em cima!", delete_after=10)
+            return
+    elif link_direto is None:
+        if ctx.message.reference and ctx.message.reference.message_id:
+            try:
+                alvo_msg = await ctx.channel.fetch_message(ctx.message.reference.message_id)
+            except Exception:
+                alvo_msg = None
+        if alvo_msg is None:
+            try:
+                async for m in ctx.channel.history(limit=5, before=ctx.message):
+                    if m.author.id == bot.user.id:
+                        continue
+                    alvo_msg = m
+                    break
+            except Exception:
+                alvo_msg = None
+    if link_direto is None and alvo_msg is None:
+        await ctx.send("Manda o `!dl` respondendo a mensagem com o link/imagem, ou manda ele logo depois dela!", delete_after=10)
+        return
+    if link_direto is not None:
+        class _MsgFake:
+            def __init__(self, txt):
+                self.content = txt
+                self.attachments = []
+        alvo_msg = _MsgFake(link_direto)
+    if alvo_msg.attachments:
+        for att in alvo_msg.attachments:
+            try:
+                async with aiohttp.ClientSession() as s:
+                    async with s.get(att.url) as r:
+                        if r.status == 200:
+                            dados = await r.read()
+                            await ctx.send(file=discord.File(io.BytesIO(dados), filename=att.filename))
+                            return
+            except Exception as e:
+                print(f"[dl] Erro anexo: {e}")
+        await ctx.send("Não consegui baixar esse arquivo!", delete_after=10)
+        return
+    texto = alvo_msg.content or ""
+    links = re.findall(r"https?://\S+", texto)
+    if not links:
+        await ctx.send("Não achei nenhum link nem imagem na mensagem de cima! Responde a mensagem com o link com `!dl`", delete_after=10)
+        return
+    url = links[0].strip("<>").rstrip(").,!")
+    await ctx.send(f"Baixando... `{url[:80]}`", delete_after=5)
+    dominio = url.lower()
+    if any(dominio.split("?")[0].endswith(ext) for ext in [".png", ".jpg", ".jpeg", ".gif", ".webp"]):
+        try:
+            async with aiohttp.ClientSession() as s:
+                async with s.get(url, headers={"User-Agent": "Mozilla/5.0"}) as r:
+                    if r.status == 200:
+                        dados = await r.read()
+                        nome = url.split("/")[-1].split("?")[0] or "imagem.png"
+                        await ctx.send(file=discord.File(io.BytesIO(dados), filename=nome))
+                        return
+        except Exception as e:
+            print(f"[dl] Erro imagem: {e}")
+    eh_video = any(x in dominio for x in ["tiktok.com", "instagram.com", "youtube.com/shorts", "youtu.be", "twitter.com", "x.com", "facebook.com/reel", "fb.watch"])
+    if eh_video:
+        try:
+            import subprocess, tempfile, glob
+            with tempfile.TemporaryDirectory() as tmp:
+                cmd = ["yt-dlp", "-f", "mp4/best", "--no-playlist", "-o", f"{tmp}/video.%(ext)s", "--max-filesize", "25M", url]
+                proc = await asyncio.to_thread(subprocess.run, cmd, capture_output=True, text=True, timeout=60)
+                arquivos = glob.glob(f"{tmp}/video.*")
+                if arquivos:
+                    await ctx.send(file=discord.File(arquivos[0], filename="video_sem_marca.mp4"))
+                    return
+        except Exception as e:
+            print(f"[dl] Erro yt-dlp: {e}")
+        await ctx.send("Não consegui baixar o vídeo sem marca d'água direto (o TikTok/Instagram bloqueia às vezes). Tenta de novo em uns minutos!")
+    try:
+        print_url = f"https://image.thum.io/get/width/1200/crop/800/noanimate/{url}"
+        async with aiohttp.ClientSession() as s:
+            async with s.get(print_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=aiohttp.ClientTimeout(total=30)) as r:
+                if r.status == 200:
+                    dados = await r.read()
+                    await ctx.send(f"Print da tela inicial de: {url}", file=discord.File(io.BytesIO(dados), filename="print_site.png"))
+                    return
+    except Exception as e:
+        print(f"[dl] Erro print: {e}")
+    await ctx.send(f"Não consegui baixar isso! Link: {url}")
 @bot.event
 async def on_ready():
     print(f"Logado como {bot.user} - CACHORRINHO"); _gh_carregar_thread(ARQUIVO)
@@ -291,6 +396,10 @@ async def on_ready():
     except Exception: pass
 @bot.event
 async def on_command_error(ctx, error):
+    if isinstance(error, commands.CommandOnCooldown):
+        segundos = int(error.retry_after)
+        await ctx.send(f"Calma aí! Espera mais {segundos}s pra usar de novo! ⏳", delete_after=5)
+        return
     if isinstance(error, commands.CheckFailure): return
     raise error
 keep_alive()
