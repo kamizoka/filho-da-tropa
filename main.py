@@ -289,9 +289,12 @@ async def meuavatar(ctx):
     lista = f"Pele: {cfg.get('pele', 'Nenhum')}\nCabelo: {cfg.get('cabelo', 'Nenhum')}\nCamisa: {cfg.get('camisa', 'Nenhum')}\nCalça: {cfg.get('calca', 'Nenhum')}\nAcessório: {cfg.get('acessorio', 'Nenhum')}\nChapéu: {cfg.get('chapeu', 'Nenhum')}\nFundo: {cfg.get('fundo', 'Nenhum')}"
     emb=discord.Embed(title=f"🐶 Cachorrinho de {ctx.author.display_name}", description=lista, color=0x000000)
     emb.set_image(url="attachment://cachorrinho.png")
-    painel = await ctx.send(embed=emb, file=arq, view=AvatarView(ctx.author))
-    view = AvatarView(ctx.author, painel_msg=painel)
-    await painel.edit(embed=emb, attachments=[arq], view=view)
+    # Manda UMA vez só - antes tava mandando e editando com o mesmo arquivo, aí a imagem sumia na primeira vez
+    view = AvatarView(ctx.author)
+    painel = await ctx.send(embed=emb, file=arq, view=view)
+    # Agora que o painel existe, avisa a view qual é o painel pra ela editar em tempo real
+    # SEM mandar de novo, SEM editar com o mesmo arquivo (que tava fazendo a imagem sumir)
+    view.painel_msg = painel
 @bot.command(name="ajuda")
 async def ajuda(ctx):
     await apagar_comando(ctx)
