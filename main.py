@@ -165,13 +165,39 @@ def montar_imagem(dados, cfg):
             if caminho and isinstance(caminho, str) and caminho.startswith("roupas/"):
                 try:
                     if os.path.exists(caminho):
-                        camada = Image.open(caminho).convert("RGBA")
+                        camada_full = Image.open(caminho).convert("RGBA")
                     else:
                         url = f"https://raw.githubusercontent.com/{GITHUB_REPO}/{GITHUB_BRANCH}/{caminho}"
                         with urllib.request.urlopen(url, timeout=10) as resp:
-                            camada = Image.open(io.BytesIO(resp.read())).convert("RGBA")
-                    # Camada já vem 1000x1000 na posição certa, não redimensiona
-                    canvas.alpha_composite(camada, (0, 0))
+                            camada_full = Image.open(io.BytesIO(resp.read())).convert("RGBA")
+                    # A regata vem 1000x1000 com fundo transparente, mas na posição original dela
+                    # O bot mesmo recorta só a regata e encaixa no corpo do cachorro
+                    # Se a camada já for 1000x1000 e a regata já estiver no corpo, usa direto
+                    # Senão, recorta pela transparência e coloca no torso
+                    try:
+                        import numpy as _np
+                        _a = _np.array(camada_full)
+                        _mask = _a[:,:,3] > 10
+                        _ys, _xs = _np.where(_mask)
+                        if len(_ys) > 0:
+                            _x0, _x1, _y0, _y1 = _xs.min(), _xs.max(), _ys.min(), _ys.max()
+                            _w, _h = _x1-_x0+1, _y1-_y0+1
+                            # Se a regata já ocupa o canvas quase todo ou já tá no corpo, usa direto
+                            # Senão, recorta e encaixa: largura 285, centro 495, topo 365
+                            if _w < 900 and _h < 900:
+                                _crop = camada_full.crop((_x0, _y0, _x1+1, _y1+1))
+                                _tw = 285
+                                _th = int(_crop.height * _tw / _crop.width)
+                                _crop = _crop.resize((_tw, _th), Image.LANCZOS)
+                                _px = 495 - _tw//2
+                                _py = 365
+                                canvas.alpha_composite(_crop, (_px, _py))
+                            else:
+                                canvas.alpha_composite(camada_full, (0, 0))
+                        else:
+                            canvas.alpha_composite(camada_full, (0, 0))
+                    except Exception:
+                        canvas.alpha_composite(camada_full, (0, 0))
                 except Exception as e:
                     print(f"Erro camada {cat} {nome}: {e}")
     final = Image.new("RGB", canvas.size, (240,240,245))
