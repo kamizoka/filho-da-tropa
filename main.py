@@ -184,10 +184,10 @@ async def apagar_comando(ctx):
     try: await ctx.message.delete()
     except Exception: pass
 class AvatarView(discord.ui.View):
-    def __init__(self, user): super().__init__(timeout=300); self.user=user
+    def __init__(self, user, painel_msg=None): super().__init__(timeout=300); self.user=user; self.painel_msg=painel_msg
     async def abrir_select(self, interaction, titulo, campo, opcoes):
         await interaction.response.defer(ephemeral=True)
-        view = SelectView(self.user, campo, opcoes)
+        view = SelectView(self.user, campo, opcoes, painel_msg=self.painel_msg)
         await interaction.followup.send(f"Escolhe **{titulo}**:", view=view, ephemeral=True)
     @discord.ui.button(label="🐶 Pele", style=discord.ButtonStyle.blurple)
     async def pele(self, interaction, button): await self.abrir_select(interaction, "Pele", "pele", list(PELES.keys()))
@@ -211,25 +211,31 @@ class AvatarView(discord.ui.View):
         dados=carregar(); get_avatar(dados, self.user.id, self.user.display_name); salvar(dados)
         await interaction.followup.send("✅ Cachorrinho salvo!", ephemeral=True)
 class SelectView(discord.ui.View):
-    def __init__(self, user, campo, opcoes):
-        super().__init__(timeout=120); self.user=user; self.campo=campo
+    def __init__(self, user, campo, opcoes, painel_msg=None):
+        super().__init__(timeout=120); self.user=user; self.campo=campo; self.painel_msg=painel_msg
         sel = discord.ui.Select(placeholder=f"Escolhe - {campo}", options=[discord.SelectOption(label=o[:100]) for o in opcoes] if opcoes else [discord.SelectOption(label="Nenhum")])
         async def cb(interaction):
             if interaction.user.id != self.user.id:
                 await interaction.response.send_message("Só você pode trocar!", ephemeral=True); return
             await interaction.response.defer(ephemeral=True)
             dados=carregar(); cfg=get_avatar(dados, self.user.id, self.user.display_name); cfg[self.campo]=sel.values[0]; salvar(dados)
-            # Edita a mensagem original do !meuavatar, não manda mensagem nova
+            # EDITA O PAINEL PRINCIPAL EM TEMPO REAL - não a mensagenzinha, o painel mesmo
             try:
                 buf2=montar_imagem(dados, cfg); arq2=discord.File(buf2, filename="cachorrinho.png")
                 lista = f"Pele: {cfg.get('pele', 'Nenhum')}\nCabelo: {cfg.get('cabelo', 'Nenhum')}\nCamisa: {cfg.get('camisa', 'Nenhum')}\nCalça: {cfg.get('calca', 'Nenhum')}\nAcessório: {cfg.get('acessorio', 'Nenhum')}\nChapéu: {cfg.get('chapeu', 'Nenhum')}\nFundo: {cfg.get('fundo', 'Nenhum')}"
                 emb2=discord.Embed(title=f"🐶 Cachorrinho de {self.user.display_name}", description=lista, color=0x000000)
                 emb2.set_image(url="attachment://cachorrinho.png")
-                # A mensagem original é a do !meuavatar - tenta editar pela interação anterior
-                # Se não der, só avisa que trocou
-                await interaction.followup.send(f"✅ Trocado! **{campo}: {sel.values[0]}**", ephemeral=True)
-            except Exception:
-                await interaction.followup.send(f"✅ Trocado! **{campo}: {sel.values[0]}**", ephemeral=True)
+                # Pega o painel original e edita ele
+                painel = self.painel_msg
+                if painel is not None:
+                    # Cria uma view nova com o mesmo painel pra continuar editando
+                    nova_view = AvatarView(self.user, painel_msg=painel)
+                    await painel.edit(embed=emb2, attachments=[arq2], view=nova_view)
+                    # Atualiza o painel_msg da view nova pra próxima troca continuar funcionando
+                    # O Discord já mantém a view nova no painel
+            except Exception as e:
+                print(f"[meuavatar] Erro editar painel: {e}")
+            await interaction.followup.send(f"✅ Trocado! **{campo}: {sel.values[0]}** - Olha o painel que já atualizou!", ephemeral=True)
         sel.callback=cb; self.add_item(sel)
 @bot.command(name="avatar")
 async def avatar_cmd(ctx, member: discord.Member = None):
@@ -263,7 +269,10 @@ async def meuavatar(ctx):
     lista = f"Pele: {cfg.get('pele', 'Nenhum')}\nCabelo: {cfg.get('cabelo', 'Nenhum')}\nCamisa: {cfg.get('camisa', 'Nenhum')}\nCalça: {cfg.get('calca', 'Nenhum')}\nAcessório: {cfg.get('acessorio', 'Nenhum')}\nChapéu: {cfg.get('chapeu', 'Nenhum')}\nFundo: {cfg.get('fundo', 'Nenhum')}"
     emb=discord.Embed(title=f"🐶 Cachorrinho de {ctx.author.display_name}", description=lista, color=0x000000)
     emb.set_image(url="attachment://cachorrinho.png")
-    await ctx.send(embed=emb, file=arq, view=AvatarView(ctx.author))
+    painel = await ctx.send(embed=emb, file=arq, view=AvatarView(ctx.author))
+    # Guarda o painel na view pra ela conseguir editar ele em tempo real
+    view = AvatarView(ctx.author, painel_msg=painel)
+    await painel.edit(embed=emb, attachments=[arq], view=view)
 @bot.command(name="ajuda")
 async def ajuda(ctx):
     await apagar_comando(ctx)
