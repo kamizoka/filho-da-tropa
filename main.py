@@ -266,15 +266,11 @@ async def meuavatar(ctx):
     emb=discord.Embed(title=f"🐶 Cachorrinho de {ctx.author.display_name}", color=0x000000)
     emb.set_image(url="attachment://cachorrinho.png")
     await ctx.send(embed=emb, file=arq, view=AvatarView(ctx.author))
-@bot.command(name="roupas")
-async def roupas(ctx):
-    await apagar_comando(ctx)
-    texto=f"**🐶 PELE (18):** {', '.join([k for k in PELES.keys() if k!='Nenhum'])}\n**👕 CAMISA:** {', '.join([k for k in ROUPAS_CAMISA.keys() if k!='Nenhum']) or 'nenhuma ainda'}"
-    await ctx.send(f"👕 **O QUE JA TEM NO BOT**\n\n{texto}", delete_after=20)
+
 @bot.command(name="ajuda")
 async def ajuda(ctx):
     await apagar_comando(ctx)
-    texto="**🐶 CACHORRINHO - COMANDOS**\n\n**!meuavatar** - Edita o SEU\n**!avatar** - Ve o SEU\n**!avatar @pessoa** - Vê o de alguém\n**!roupas** - Ve o que ja tem\n**!dl** - Baixa vídeo sem marca / imagem / print do site (responde a msg, ou !dl <link>, ou !dl @pessoa)\n**!tiktokrandom** - Manda um vídeo aleatório do TikTok\n**!ajuda** - Mostra isso aqui"
+    texto="**🐶 CACHORRINHO - COMANDOS**\n\n**!meuavatar** - Edita o SEU\n**!avatar** - Ve o SEU\n**!avatar @pessoa** - Vê o de alguém\n**!dl** - Baixa vídeo sem marca / imagem / print do site (responde a msg, ou !dl <link>, ou !dl @pessoa)\n**!tiktokrandom** - Manda um vídeo aleatório do TikTok\n**!ajuda** - Mostra isso aqui"
     await ctx.send(f"{ctx.author.mention} {texto}", delete_after=20)
 @bot.command(name="backup")
 @commands.has_permissions(administrator=True)
@@ -409,147 +405,41 @@ async def dl_cmd(ctx, *, argumento: str = None):
 async def tiktokrandom_cmd(ctx, hashtag: str = None):
     await apagar_comando(ctx)
     msg = await ctx.send("Pegando um vídeo aleatório... 🎲")
-    def _safe(obj, chave, padrao=None):
-        # Helper que NUNCA quebra com NoneType has no attribute get
-        if not isinstance(obj, dict):
-            return padrao
-        v = obj.get(chave, padrao)
-        return padrao if v is None else v
     try:
-        videos = []
-        erro_final = ""
-        async with aiohttp.ClientSession() as s:
-            if hashtag:
-                tag = hashtag.replace("#", "").replace(" ", "")
-                urls_tentar = [
-                    f"https://api.tikwm.com/api/hashtag/posts?hashtag={tag}&count=20",
-                    "https://api.tikwm.com/api/feed/list?count=20&hd=1",
-                    "https://api.tikwm.com/api/trending?count=20",
-                ]
-            else:
-                urls_tentar = [
-                    "https://api.tikwm.com/api/feed/list?count=20&hd=1",
-                    "https://api.tikwm.com/api/trending?count=20",
-                    "https://api.tikwm.com/api/feed/list?count=30",
-                ]
-            for url_api in urls_tentar:
-                try:
-                    async with s.get(url_api, headers={"User-Agent": "Mozilla/5.0"}, timeout=aiohttp.ClientTimeout(total=15)) as r:
-                        if r.status != 200:
-                            erro_final = f"API retornou {r.status}"
-                            continue
-                        dados = await r.json()
-                        if not isinstance(dados, dict):
-                            erro_final = "API voltou sem dict"
-                            continue
-                        d = _safe(dados, "data", {})
-                        lista = []
-                        if isinstance(d, dict):
-                            lista = _safe(d, "videos", []) or _safe(d, "list", []) or _safe(d, "items", []) or []
-                        elif isinstance(d, list):
-                            lista = d
-                        # Filtra tudo que não é dict / que é None - era aqui que dava o erro
-                        lista = [v for v in lista if isinstance(v, dict)]
-                        if lista:
-                            videos = lista
-                            break
-                        else:
-                            erro_final = f"API voltou vazia: {url_api}"
-                except Exception as e:
-                    import traceback; traceback.print_exc()
-                    erro_final = str(e)[:200]
-                    continue
-        if not videos:
-            try:
-                import subprocess, tempfile, glob as glob2, json as json2
-                with tempfile.TemporaryDirectory() as tmp:
-                    cmd = ["yt-dlp", "--flat-playlist", "-J", "--no-playlist", "https://www.tiktok.com/foryou"]
-                    proc = await asyncio.to_thread(subprocess.run, cmd, capture_output=True, text=True, timeout=30)
-                    if proc.stdout:
-                        try:
-                            j = json2.loads(proc.stdout)
-                        except Exception:
-                            j = {}
-                        if not isinstance(j, dict):
-                            j = {}
-                        entradas = _safe(j, "entries", []) or []
-                        for e in entradas[:20]:
-                            if not isinstance(e, dict):
-                                continue
-                            uid = _safe(e, "id") or _safe(e, "url")
-                            if uid:
-                                videos.append({"id": uid, "play": f"https://www.tiktok.com/@x/video/{uid}", "title": _safe(e, "title", "Vídeo aleatório") or "Vídeo aleatório"})
-            except Exception as e:
-                import traceback; traceback.print_exc()
-                erro_final = str(e)[:200]
-        videos = [v for v in videos if isinstance(v, dict)]
-        if not videos:
-            try: await msg.delete()
-            except Exception: pass
-            await ctx.send(f"Não consegui pegar vídeo agora, tenta de novo! (erro: {erro_final[:100]})")
+        import subprocess, tempfile, glob, json
+        # Pega a lista de vídeos em alta (ou da hashtag) com yt-dlp
+        if hashtag:
+            url_lista = f"https://www.tiktok.com/tag/{hashtag.replace('#', '').replace(' ', '')}"
+        else:
+            url_lista = "https://www.tiktok.com/foryou"
+        proc = await asyncio.to_thread(subprocess.run, ["yt-dlp", "--flat-playlist", "-J", url_lista], capture_output=True, text=True, timeout=30)
+        dados = json.loads(proc.stdout) if proc.stdout else {}
+        lista = dados.get("entries", []) if isinstance(dados, dict) else []
+        lista = [v for v in lista if isinstance(v, dict) and v.get("id")]
+        if not lista:
+            await msg.delete()
+            await ctx.send("Não consegui pegar vídeo agora, tenta de novo!")
             return
-        video = random.choice(videos)
-        if not isinstance(video, dict):
-            video = {}
-        play_url = None
-        for campo in ["play", "wmplay", "download", "play_addr"]:
-            v = _safe(video, campo)
-            if isinstance(v, str) and v.startswith("http"):
-                play_url = v
-                break
-            if isinstance(v, dict):
-                lst = _safe(v, "url_list", []) or []
-                if lst and isinstance(lst[0], str):
-                    play_url = lst[0]
-                    break
-        titulo = _safe(video, "title") or _safe(video, "desc") or "Vídeo aleatório do TikTok"
-        if not isinstance(titulo, str):
-            titulo = "Vídeo aleatório do TikTok"
-        _autor = _safe(video, "author", {}) or {}
-        if not isinstance(_autor, dict):
-            _autor = {}
-        autor = _safe(_autor, "nickname") or _safe(_autor, "unique_id") or "TikTok"
-        dados_video = None
-        if play_url:
-            try:
-                async with aiohttp.ClientSession() as s2:
-                    async with s2.get(play_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=aiohttp.ClientTimeout(total=40)) as r:
-                        if r.status == 200:
-                            dados_video = await r.read()
-            except Exception as e:
-                print(f"[tiktokrandom] Erro baixar play: {e}")
-                dados_video = None
-        if dados_video is None:
-            try:
-                import subprocess, tempfile, glob as glob2
-                vid_id = _safe(video, "id") or _safe(video, "aweme_id")
-                link_yt = _safe(video, "share_url") or _safe(video, "url") or play_url
-                if link_yt or vid_id:
-                    with tempfile.TemporaryDirectory() as tmp:
-                        alvo = link_yt or f"https://www.tiktok.com/@x/video/{vid_id}"
-                        cmd = ["yt-dlp", "-f", "mp4/best", "--no-playlist", "-o", f"{tmp}/video.%(ext)s", "--max-filesize", "25M", alvo]
-                        proc = await asyncio.to_thread(subprocess.run, cmd, capture_output=True, text=True, timeout=60)
-                        arquivos = glob2.glob(f"{tmp}/video.*")
-                        if arquivos:
-                            with open(arquivos[0], "rb") as f:
-                                dados_video = f.read()
-            except Exception as e:
-                print(f"[tiktokrandom] Erro yt-dlp: {e}")
-        try: await msg.delete()
-        except Exception: pass
-        if not dados_video:
-            await ctx.send("Achei o vídeo mas não consegui baixar ele, tenta de novo!")
-            return
-        if len(dados_video) > 25 * 1024 * 1024:
-            await ctx.send("Vídeo muito grande pro Discord! Tenta de novo que vem outro!")
-            return
-        await ctx.send(f"🎲 **{autor}**: {str(titulo)[:100]}", file=discord.File(io.BytesIO(dados_video), filename="tiktok_random.mp4"))
+        video = random.choice(lista)
+        link = video.get("url") or f"https://www.tiktok.com/@x/video/{video.get('id')}"
+        titulo = video.get("title", "Vídeo aleatório do TikTok")
+        # Baixa o vídeo escolhido
+        with tempfile.TemporaryDirectory() as tmp:
+            proc2 = await asyncio.to_thread(subprocess.run, ["yt-dlp", "-f", "mp4/best", "-o", f"{tmp}/video.%(ext)s", "--max-filesize", "25M", link], capture_output=True, text=True, timeout=60)
+            arquivos = glob.glob(f"{tmp}/video.*")
+            if not arquivos:
+                await msg.delete()
+                await ctx.send("Achei o vídeo mas não consegui baixar ele, tenta de novo!")
+                return
+            with open(arquivos[0], "rb") as f:
+                dados_video = f.read()
+        await msg.delete()
+        await ctx.send(f"🎲 {titulo[:100]}", file=discord.File(io.BytesIO(dados_video), filename="tiktok_random.mp4"))
     except Exception as e:
-        import traceback; traceback.print_exc()
-        print(f"[tiktokrandom] Erro geral: {e}")
+        print(f"[tiktokrandom] Erro: {e}")
         try: await msg.delete()
         except Exception: pass
-        await ctx.send(f"Deu erro pegando o vídeo aleatório, tenta de novo! (erro: {str(e)[:100]})")
+        await ctx.send("Deu erro pegando o vídeo aleatório, tenta de novo!")
 
 
 @bot.event
