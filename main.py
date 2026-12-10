@@ -1,6 +1,6 @@
 import discord
 from discord.ext import commands
-import os, random, asyncio, threading, json, base64, time, urllib.request, urllib.error, io, aiohttp
+import os, random, re, asyncio, threading, json, base64, time, urllib.request, urllib.error, io, aiohttp
 from flask import Flask
 from dotenv import load_dotenv
 from PIL import Image
@@ -266,15 +266,11 @@ async def meuavatar(ctx):
     emb=discord.Embed(title=f"🐶 Cachorrinho de {ctx.author.display_name}", color=0x000000)
     emb.set_image(url="attachment://cachorrinho.png")
     await ctx.send(embed=emb, file=arq, view=AvatarView(ctx.author))
-@bot.command(name="roupas")
-async def roupas(ctx):
-    await apagar_comando(ctx)
-    texto=f"**🐶 PELE (18):** {', '.join([k for k in PELES.keys() if k!='Nenhum'])}\n**👕 CAMISA:** {', '.join([k for k in ROUPAS_CAMISA.keys() if k!='Nenhum']) or 'nenhuma ainda'}"
-    await ctx.send(f"👕 **O QUE JA TEM NO BOT**\n\n{texto}", delete_after=20)
+
 @bot.command(name="ajuda")
 async def ajuda(ctx):
     await apagar_comando(ctx)
-    texto="**🐶 CACHORRINHO - COMANDOS**\n\n**!meuavatar** - Edita o SEU\n**!avatar** - Ve o SEU\n**!avatar @pessoa** - Vê o de alguém\n**!roupas** - Ve o que ja tem\n**!ajuda** - Mostra isso aqui"
+    texto="**🐶 CACHORRINHO - COMANDOS**\n\n**!meuavatar** - Edita o SEU\n**!avatar** - Ve o SEU\n**!avatar @pessoa** - Vê o de alguém\n**!dl** - Baixa vídeo sem marca / imagem / print do site (responde a msg, ou !dl <link>, ou !dl @pessoa)\n**!im <pesquisa>** - Pesquisa imagem no Google com setinha pra passar\n**!ajuda** - Mostra isso aqui"
     await ctx.send(f"{ctx.author.mention} {texto}", delete_after=20)
 @bot.command(name="backup")
 @commands.has_permissions(administrator=True)
@@ -284,6 +280,229 @@ async def backup(ctx):
 async def ajuda_slash(interaction: discord.Interaction):
     texto="**🐶 CACHORRINHO - COMANDOS**\n\n**!meuavatar** - Edita o SEU\n**!avatar** - Ve o SEU\n**!avatar @pessoa** - Vê o de alguém"
     await interaction.response.send_message(texto, ephemeral=True)
+
+@bot.command(name="dl")
+@commands.cooldown(1, 2, commands.BucketType.user)
+async def dl_cmd(ctx, *, argumento: str = None):
+    """!dl - Baixa o que tiver na mensagem de cima ou na mensagem respondida."""
+    await apagar_comando(ctx)
+    # 3 jeitos de usar:
+    # 1) !dl -> pega a mensagem de cima ou a respondida
+    # 2) !dl <link> -> baixa esse link direto
+    # 3) !dl @pessoa -> pega o link/imagem que essa pessoa mandou lá em cima
+    link_direto = None
+    alvo_msg = None
+    membro_marcado = None
+    if argumento:
+        argumento = argumento.strip()
+        if argumento.startswith("http"):
+            link_direto = argumento.split()[0]
+        elif ctx.message.mentions:
+            membro_marcado = ctx.message.mentions[0]
+        elif argumento:
+            for m in ctx.guild.members if ctx.guild else []:
+                if argumento.lower() in m.display_name.lower() or argumento.lower() in m.name.lower():
+                    membro_marcado = m
+                    break
+    if membro_marcado is not None:
+        try:
+            async for m in ctx.channel.history(limit=50, before=ctx.message):
+                if m.author.id != membro_marcado.id:
+                    continue
+                if m.attachments or "http" in (m.content or ""):
+                    alvo_msg = m
+                    break
+        except Exception:
+            pass
+        if alvo_msg is None:
+            await ctx.send(f"Não achei nenhum link nem imagem de {membro_marcado.mention} lá em cima!", delete_after=10)
+            return
+    elif link_direto is None:
+        if ctx.message.reference and ctx.message.reference.message_id:
+            try:
+                alvo_msg = await ctx.channel.fetch_message(ctx.message.reference.message_id)
+            except Exception:
+                alvo_msg = None
+        if alvo_msg is None:
+            try:
+                async for m in ctx.channel.history(limit=5, before=ctx.message):
+                    if m.author.id == bot.user.id:
+                        continue
+                    alvo_msg = m
+                    break
+            except Exception:
+                alvo_msg = None
+    if link_direto is None and alvo_msg is None:
+        await ctx.send("Manda o `!dl` respondendo a mensagem com o link/imagem, ou manda ele logo depois dela!", delete_after=10)
+        return
+    if link_direto is not None:
+        class _MsgFake:
+            def __init__(self, txt):
+                self.content = txt
+                self.attachments = []
+        alvo_msg = _MsgFake(link_direto)
+    if alvo_msg.attachments:
+        for att in alvo_msg.attachments:
+            try:
+                async with aiohttp.ClientSession() as s:
+                    async with s.get(att.url) as r:
+                        if r.status == 200:
+                            dados = await r.read()
+                            await ctx.send(file=discord.File(io.BytesIO(dados), filename=att.filename))
+                            return
+            except Exception as e:
+                print(f"[dl] Erro anexo: {e}")
+        await ctx.send("Não consegui baixar esse arquivo!", delete_after=10)
+        return
+    texto = alvo_msg.content or ""
+    links = re.findall(r"https?://\S+", texto)
+    if not links:
+        await ctx.send("Não achei nenhum link nem imagem na mensagem de cima! Responde a mensagem com o link com `!dl`", delete_after=10)
+        return
+    url = links[0].strip("<>").rstrip(").,!")
+    await ctx.send(f"Baixando... `{url[:80]}`", delete_after=5)
+    dominio = url.lower()
+    if any(dominio.split("?")[0].endswith(ext) for ext in [".png", ".jpg", ".jpeg", ".gif", ".webp"]):
+        try:
+            async with aiohttp.ClientSession() as s:
+                async with s.get(url, headers={"User-Agent": "Mozilla/5.0"}) as r:
+                    if r.status == 200:
+                        dados = await r.read()
+                        nome = url.split("/")[-1].split("?")[0] or "imagem.png"
+                        await ctx.send(file=discord.File(io.BytesIO(dados), filename=nome))
+                        return
+        except Exception as e:
+            print(f"[dl] Erro imagem: {e}")
+    eh_video = any(x in dominio for x in ["tiktok.com", "instagram.com", "youtube.com/shorts", "youtu.be", "twitter.com", "x.com", "facebook.com/reel", "fb.watch"])
+    if eh_video:
+        try:
+            import subprocess, tempfile, glob
+            with tempfile.TemporaryDirectory() as tmp:
+                cmd = ["yt-dlp", "-f", "mp4/best", "--no-playlist", "-o", f"{tmp}/video.%(ext)s", "--max-filesize", "25M", url]
+                proc = await asyncio.to_thread(subprocess.run, cmd, capture_output=True, text=True, timeout=60)
+                arquivos = glob.glob(f"{tmp}/video.*")
+                if arquivos:
+                    await ctx.send(file=discord.File(arquivos[0], filename="video_sem_marca.mp4"))
+                    return
+                print(f"[dl] yt-dlp falhou")
+        except Exception as e:
+            print(f"[dl] Erro yt-dlp: {e}")
+        await ctx.send(f"Não consegui baixar o vídeo sem marca d'água direto (o TikTok/Instagram bloqueia às vezes). Tenta de novo em uns minutos!")
+    try:
+        print_url = f"https://image.thum.io/get/width/1200/crop/800/noanimate/{url}"
+        async with aiohttp.ClientSession() as s:
+            async with s.get(print_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=aiohttp.ClientTimeout(total=30)) as r:
+                if r.status == 200:
+                    dados = await r.read()
+                    await ctx.send(f"Print da tela inicial de: {url}", file=discord.File(io.BytesIO(dados), filename="print_site.png"))
+                    return
+    except Exception as e:
+        print(f"[dl] Erro print: {e}")
+    await ctx.send(f"Não consegui baixar isso! Link: {url}")
+
+class ImagemView(discord.ui.View):
+    def __init__(self, ctx, query, imagens):
+        super().__init__(timeout=120)
+        self.ctx = ctx
+        self.query = query
+        self.imagens = imagens
+        self.indice = 0
+    def embed_atual(self):
+        img = self.imagens[self.indice]
+        emb = discord.Embed(title=f"🖼️ {self.query} - {self.indice + 1}/{len(self.imagens)}", color=0x000000)
+        emb.set_image(url=img.get("image") or img.get("thumbnail"))
+        emb.set_footer(text=f"Fonte: {img.get('source', 'Google')} | {img.get('title', '')[:80]}")
+        return emb
+    @discord.ui.button(label="⬅️", style=discord.ButtonStyle.gray)
+    async def voltar(self, interaction, button):
+        if interaction.user.id != self.ctx.author.id:
+            await interaction.response.send_message("Só quem pediu pode passar!", ephemeral=True)
+            return
+        self.indice = (self.indice - 1) % len(self.imagens)
+        await interaction.response.edit_message(embed=self.embed_atual(), view=self)
+    @discord.ui.button(label="➡️", style=discord.ButtonStyle.gray)
+    async def passar(self, interaction, button):
+        if interaction.user.id != self.ctx.author.id:
+            await interaction.response.send_message("Só quem pediu pode passar!", ephemeral=True)
+            return
+        self.indice = (self.indice + 1) % len(self.imagens)
+        await interaction.response.edit_message(embed=self.embed_atual(), view=self)
+
+@bot.command(name="im")
+async def im_cmd(ctx, *, query: str = None):
+    """!im <pesquisa> - Pesquisa imagem no Google (sem cooldown) com setinha pra passar"""
+    await apagar_comando(ctx)
+    if not query:
+        await ctx.send("Usa assim: `!im the weekend`", delete_after=10)
+        return
+    msg = await ctx.send(f"Pesquisando imagens de **{query}**... 🔎")
+    try:
+        import urllib.parse
+        q = urllib.parse.quote(query)
+        imagens = []
+        # FONTE 1 - Openverse (API aberta, mais confiável no Render, sem chave)
+        try:
+            async with aiohttp.ClientSession() as s:
+                async with s.get(f"https://api.openverse.org/v1/images/?q={q}&page_size=20", headers={"User-Agent": "Mozilla/5.0"}, timeout=aiohttp.ClientTimeout(total=15)) as r:
+                    if r.status == 200:
+                        dados = await r.json()
+                        for item in dados.get("results", [])[:20]:
+                            if not isinstance(item, dict):
+                                continue
+                            u = item.get("url") or item.get("foreign_landing_url")
+                            if u:
+                                imagens.append({"image": u, "thumbnail": item.get("thumbnail") or u, "title": item.get("title", ""), "source": "Openverse"})
+        except Exception as e:
+            print(f"[im] Openverse falhou: {e}")
+        # FONTE 2 - DuckDuckGo Images (índice do Google/Bing)
+        if not imagens:
+            try:
+                async with aiohttp.ClientSession() as s:
+                    async with s.get(f"https://duckduckgo.com/?q={q}&iax=images&ia=images", headers={"User-Agent": "Mozilla/5.0"}, timeout=aiohttp.ClientTimeout(total=15)) as r:
+                        texto = await r.text()
+                        m = re.search(r'vqd=([\'\"]?)([0-9\-]+)', texto)
+                        vqd = m.group(2) if m else ""
+                    async with s.get(f"https://duckduckgo.com/i.js?l=us-en&o=json&q={q}&vqd={vqd}&f=,,,,,1&count=20", headers={"User-Agent": "Mozilla/5.0", "Referer": "https://duckduckgo.com/"}, timeout=aiohttp.ClientTimeout(total=15)) as r:
+                        if r.status == 200:
+                            dados = await r.json()
+                            for item in dados.get("results", [])[:20]:
+                                if not isinstance(item, dict):
+                                    continue
+                                u = item.get("image") or item.get("thumbnail")
+                                if u:
+                                    imagens.append({"image": u, "thumbnail": item.get("thumbnail", u), "title": item.get("title", ""), "source": "Google"})
+            except Exception as e:
+                print(f"[im] DuckDuckGo falhou: {e}")
+        # FONTE 3 - Wikimedia Commons (sempre funciona, bom pra famosos)
+        if not imagens:
+            try:
+                async with aiohttp.ClientSession() as s:
+                    async with s.get(f"https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch={q}&gsrnamespace=6&gsrlimit=20&prop=imageinfo&iiprop=url&format=json", headers={"User-Agent": "Mozilla/5.0"}, timeout=aiohttp.ClientTimeout(total=15)) as r:
+                        if r.status == 200:
+                            dados = await r.json()
+                            paginas = dados.get("query", {}).get("pages", {}) if isinstance(dados, dict) else {}
+                            for _, pg in paginas.items():
+                                if not isinstance(pg, dict):
+                                    continue
+                                info = pg.get("imageinfo", [{}])[0] if pg.get("imageinfo") else {}
+                                u = info.get("url")
+                                if u:
+                                    imagens.append({"image": u, "thumbnail": info.get("thumburl", u), "title": pg.get("title", ""), "source": "Wikimedia"})
+            except Exception as e:
+                print(f"[im] Wikimedia falhou: {e}")
+        try: await msg.delete()
+        except Exception: pass
+        if not imagens:
+            await ctx.send(f"Não achei imagem de **{query}** - tenta de novo em uns segundos, ou tenta com outra palavra!")
+            return
+        view = ImagemView(ctx, query, imagens)
+        await ctx.send(embed=view.embed_atual(), view=view)
+    except Exception as e:
+        print(f"[im] Erro geral: {e}")
+        try: await msg.delete()
+        except Exception: pass
+        await ctx.send(f"Deu erro pesquisando a imagem, tenta de novo! (erro: {str(e)[:80]})")
+
 @bot.event
 async def on_ready():
     print(f"Logado como {bot.user} - CACHORRINHO"); _gh_carregar_thread(ARQUIVO)
@@ -291,6 +510,10 @@ async def on_ready():
     except Exception: pass
 @bot.event
 async def on_command_error(ctx, error):
+    if isinstance(error, commands.CommandOnCooldown):
+        segundos = int(error.retry_after)
+        await ctx.send(f"Calma aí! Espera mais {segundos}s pra usar de novo! ⏳", delete_after=5)
+        return
     if isinstance(error, commands.CheckFailure): return
     raise error
 keep_alive()
