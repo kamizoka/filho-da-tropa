@@ -116,7 +116,19 @@ PELES={
 CORES_CABELO={"Nenhum": None}
 FUNDOS={"Nenhum": None}
 # CAMISAS - só o que você mandou
-ROUPAS_CAMISA={"Nenhum": None, "Regata Branca": "roupas/regata_branca.png"}
+ROUPAS_CAMISA={
+    "Nenhum": None,
+    "Regata Branca": "roupas/regata_branca.png",
+    "Regata Laranja": "roupas/regata_laranja.png",
+    "Regata Preta": "roupas/regata_preta.png",
+    "Regata Menta": "roupas/regata_menta.png",
+    "Polo Verde Listrado": "roupas/polo_verde.png",
+    "Polo Roxo Listrado": "roupas/polo_roxo.png",
+    "Polo Azul Listrado": "roupas/polo_azul.png",
+    "Polo Suspensorio Mostarda": "roupas/polo_suspensorio_mostarda.png",
+    "Polo Suspensorio Vermelho": "roupas/polo_suspensorio_vermelho.png",
+    "Polo Suspensorio Azul": "roupas/polo_suspensorio_azul.png",
+}
 ROUPAS_CALCA={"Nenhum": None}
 ROUPAS_ACESSORIO={"Nenhum": None}
 ROUPAS_CHAPEU={"Nenhum": None}
